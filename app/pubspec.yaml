@@ -1,0 +1,39 @@
+name: musica
+description: Material 3 Expressive cross-platform music player (Android & iOS) powered by a companion YouTube Music backend.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management
+  flutter_riverpod: ^2.6.1
+
+  # Networking & images
+  http: ^1.2.2
+  cached_network_image: ^3.4.1
+
+  # Audio & background playback (Android & iOS)
+  just_audio: ^0.9.42
+  audio_service: ^0.18.15
+  audio_session: ^0.1.21
+
+  # Material 3 Expressive & dynamic color
+  dynamic_color: ^1.7.0
+  palette_generator: ^0.3.3+4
+  google_fonts: ^6.2.1
+
+  # Local persistence
+  shared_preferences: ^2.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
