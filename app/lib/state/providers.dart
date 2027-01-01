@@ -715,11 +715,37 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     final seq = _playRequestSeq;
 
     try {
+      // 1. Always prefer an already-downloaded or fully-cached local file
+      // (zero network requests, instant seek & resume, immune to HTTP 403).
+      final localPath =
+          await DirectStreamResolver.localFilePathIfExists(track.videoId) ??
+          await AudioDiskCache.getCompletePath(track.videoId);
+      if (seq != _playRequestSeq || state.currentTrack?.videoId != track.videoId) {
+        return;
+      }
+      if (localPath != null) {
+        await _handler.playUrl(
+          track: track,
+          url: localPath,
+          isLocalFile: true,
+        );
+        if (resumePos > const Duration(seconds: 1)) {
+          await _handler.seek(resumePos);
+        }
+        state = state.copyWith(
+          playingOffline: true,
+          activeClientName: localPath.contains('musica_downloads') ? 'OFFLINE' : 'CACHE',
+          clearError: true,
+        );
+        return;
+      }
+
       DirectStreamResolver.invalidateVideo(track.videoId);
       final settings = _ref.read(settingsProvider);
       final direct = await DirectStreamResolver.resolveAudioStream(
         track.videoId,
         quality: settings.audioQuality,
+        forceRefresh: true,
       );
       if (seq != _playRequestSeq || state.currentTrack?.videoId != track.videoId) {
         return;
@@ -752,6 +778,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         activeBitrateKbps: direct.bitrateKbps,
         activeCodecLabel: direct.codecLabel,
         activeClientName: direct.clientName,
+        playingOffline: false,
         clearError: true,
       );
     } catch (_) {
@@ -884,6 +911,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       }
       _crossfadingOut = false;
       _shufflePlayedIds.add(track.videoId);
+      state = state.copyWith(clearError: true);
       unawaited(_prefetchNextInQueue());
     } catch (_) {
       if (seq != _playRequestSeq) return;
@@ -914,12 +942,21 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
   }
 
   Future<void> togglePlayPause() async {
-    if (state.currentTrack == null) return;
+    final track = state.currentTrack;
+    if (track == null) return;
     if (state.isPlaying) {
       await _handler.pause();
-    } else {
-      await _handler.play();
+      return;
     }
+    // If ExoPlayer/AVPlayer dropped to idle (e.g. after a stream drop),
+    // calling play() alone does nothing — re-resolve/resume from cache at current position.
+    if (_handler.player.processingState == ProcessingState.idle) {
+      _autoRetriedVideoId = null;
+      await _handleMidStreamError(Exception('Manual resume after idle'));
+      return;
+    }
+    state = state.copyWith(clearError: true);
+    await _handler.play();
   }
 
   Future<void> seek(Duration position) => _handler.seek(position);

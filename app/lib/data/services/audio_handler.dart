@@ -47,35 +47,40 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _pipePlaybackEvents() {
-    player.playbackEventStream.listen((event) {
-      final playing = player.playing;
-      playbackState.add(
-        playbackState.value.copyWith(
-          controls: [
-            MediaControl.skipToPrevious,
-            if (playing) MediaControl.pause else MediaControl.play,
-            MediaControl.skipToNext,
-          ],
-          systemActions: const {
-            MediaAction.seek,
-            MediaAction.seekForward,
-            MediaAction.seekBackward,
-          },
-          androidCompactActionIndices: const [0, 1, 2],
-          processingState: const {
-            ProcessingState.idle: AudioProcessingState.idle,
-            ProcessingState.loading: AudioProcessingState.loading,
-            ProcessingState.buffering: AudioProcessingState.buffering,
-            ProcessingState.ready: AudioProcessingState.ready,
-            ProcessingState.completed: AudioProcessingState.completed,
-          }[player.processingState]!,
-          playing: playing,
-          updatePosition: player.position,
-          bufferedPosition: player.bufferedPosition,
-          speed: player.speed,
-        ),
-      );
-    });
+    player.playbackEventStream.listen(
+      (event) {
+        final playing = player.playing;
+        playbackState.add(
+          playbackState.value.copyWith(
+            controls: [
+              MediaControl.skipToPrevious,
+              if (playing) MediaControl.pause else MediaControl.play,
+              MediaControl.skipToNext,
+            ],
+            systemActions: const {
+              MediaAction.seek,
+              MediaAction.seekForward,
+              MediaAction.seekBackward,
+            },
+            androidCompactActionIndices: const [0, 1, 2],
+            processingState: const {
+              ProcessingState.idle: AudioProcessingState.idle,
+              ProcessingState.loading: AudioProcessingState.loading,
+              ProcessingState.buffering: AudioProcessingState.buffering,
+              ProcessingState.ready: AudioProcessingState.ready,
+              ProcessingState.completed: AudioProcessingState.completed,
+            }[player.processingState]!,
+            playing: playing,
+            updatePosition: player.position,
+            bufferedPosition: player.bufferedPosition,
+            speed: player.speed,
+          ),
+        );
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        // Errors are handled and recovered in PlaybackController.
+      },
+    );
   }
 
   Future<void> applyEqualizer({

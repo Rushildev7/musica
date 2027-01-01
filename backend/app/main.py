@@ -67,18 +67,33 @@ async def get_client_config() -> dict[str, object]:
         "chunk_size_bytes": max(256, min(chunk_kb, 1024)) * 1024,
         "innertube_clients": [
             {
-                "name": os.getenv("MUSICA_PRIMARY_CLIENT", "IOS"),
-                "version": os.getenv("MUSICA_PRIMARY_CLIENT_VERSION", "20.10.4"),
+                "name": os.getenv("MUSICA_PRIMARY_CLIENT", "VISIONOS"),
+                "version": os.getenv("MUSICA_PRIMARY_CLIENT_VERSION", "1.02"),
                 "user_agent": os.getenv(
                     "MUSICA_PRIMARY_UA",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                ),
+                "client_id": "101",
+                "origin": "https://www.youtube.com",
+                "device_make": "Apple",
+                "device_model": "RealityDevice17,1",
+                "os_name": "visionOS",
+                "os_version": "26.5.23O471",
+                "send_playback_context": True,
+            },
+            {
+                "name": os.getenv("MUSICA_SECONDARY_CLIENT", "IOS"),
+                "version": os.getenv("MUSICA_SECONDARY_CLIENT_VERSION", "20.10.4"),
+                "user_agent": os.getenv(
+                    "MUSICA_SECONDARY_UA",
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
             },
             {
-                "name": os.getenv("MUSICA_SECONDARY_CLIENT", "ANDROID"),
-                "version": os.getenv("MUSICA_SECONDARY_CLIENT_VERSION", "20.10.38"),
+                "name": os.getenv("MUSICA_TERTIARY_CLIENT", "ANDROID"),
+                "version": os.getenv("MUSICA_TERTIARY_CLIENT_VERSION", "20.10.38"),
                 "user_agent": os.getenv(
-                    "MUSICA_SECONDARY_UA",
+                    "MUSICA_TERTIARY_UA",
                     "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US; Pixel 8) gzip",
                 ),
             },

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'audio_disk_cache.dart';
@@ -276,6 +277,9 @@ class LocalAudioProxy {
                 .timeout(const Duration(seconds: 12));
 
             if (chunkResp.statusCode != 200 && chunkResp.statusCode != 206) {
+              debugPrint(
+                '[MusicaProxy] REFUSED $routeKey bytes=$offset-$chunkEnd HTTP ${chunkResp.statusCode}',
+              );
               DirectStreamResolver.onPlaybackRefused(
                 target.url,
                 chunkResp.statusCode,
@@ -305,6 +309,9 @@ class LocalAudioProxy {
             }
 
             if (receivedThisAttempt == 0) {
+              debugPrint(
+                '[MusicaProxy] EMPTY $routeKey bytes=$offset-$chunkEnd attempt=$attempt',
+              );
               emptyRetries++;
               if (emptyRetries >= _maxEmptyRanges) break;
               continue;
@@ -315,7 +322,10 @@ class LocalAudioProxy {
               chunkCompleted = true;
               break;
             }
-          } catch (_) {
+          } catch (e) {
+            debugPrint(
+              '[MusicaProxy] ERR $routeKey offset=$offset attempt=$attempt err=$e disconnected=$clientDisconnected',
+            );
             if (clientDisconnected) break;
             // Otherwise retry from updated `offset` on next loop iteration.
           }
@@ -326,6 +336,9 @@ class LocalAudioProxy {
         if (chunkCompleted && chunkBuf.length == expectedChunkLen) {
           _putCache(cacheKey, chunkBuf.takeBytes());
         } else if (!chunkCompleted && offset <= chunkEnd) {
+          debugPrint(
+            '[MusicaProxy] ABORT $routeKey offset=$offset/$end',
+          );
           // Could not complete this chunk even after retries; abort cleanly.
           break;
         }
