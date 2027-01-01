@@ -315,26 +315,34 @@ class NowPlayingScreen extends ConsumerWidget {
                               .skipPrevious(),
                           icon: const Icon(Icons.fast_rewind_rounded),
                         ),
-                        GestureDetector(
-                          onTap: () => ref
-                              .read(playbackProvider.notifier)
-                              .togglePlayPause(),
-                          child: SizedBox(
-                            width: 72,
-                            height: 72,
-                            child: Center(
-                              child: isLoading
-                                  ? const CircularProgressIndicator(
-                                      color: Colors.white,
-                                      strokeWidth: 3,
-                                    )
-                                  : Icon(
-                                      isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      size: 58,
-                                      color: Colors.white,
-                                    ),
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(36),
+                            onTap: () => ref
+                                .read(playbackProvider.notifier)
+                                .togglePlayPause(),
+                            child: SizedBox(
+                              width: 72,
+                              height: 72,
+                              child: Center(
+                                child: isLoading && !isPlaying
+                                    ? const SizedBox(
+                                        width: 34,
+                                        height: 34,
+                                        child: CircularProgressIndicator(
+                                          color: Colors.white,
+                                          strokeWidth: 3,
+                                        ),
+                                      )
+                                    : Icon(
+                                        isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        size: 58,
+                                        color: Colors.white,
+                                      ),
+                              ),
                             ),
                           ),
                         ),

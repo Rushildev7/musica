@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
@@ -107,6 +109,7 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
     required String url,
     bool isLocalFile = false,
     Map<String, String>? headers,
+    Duration? initialPosition,
   }) async {
     mediaItem.add(
       MediaItem(
@@ -121,13 +124,17 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
       ),
     );
     if (isLocalFile) {
-      await player.setFilePath(url);
+      await player.setFilePath(url, initialPosition: initialPosition);
     } else {
       await player.setAudioSource(
         AudioSource.uri(Uri.parse(url), headers: headers),
+        initialPosition: initialPosition,
       );
     }
-    await player.play();
+    // IMPORTANT: In just_audio, player.play() does NOT complete until playback
+    // is paused, stopped, or finishes. Never await it inside playUrl() or play()
+    // or callers will deadlock / hit timeouts while audio is actually playing.
+    unawaited(player.play().catchError((Object _) {}));
   }
 
   Future<void> setVolume(double volume) =>
@@ -140,7 +147,9 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
       player.setPitch(pitch.clamp(0.5, 2.0));
 
   @override
-  Future<void> play() => player.play();
+  Future<void> play() async {
+    unawaited(player.play().catchError((Object _) {}));
+  }
 
   @override
   Future<void> pause() => player.pause();

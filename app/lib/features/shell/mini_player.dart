@@ -90,7 +90,7 @@ class MiniPlayer extends ConsumerWidget {
                 IconButton(
                   onPressed: () =>
                       ref.read(playbackProvider.notifier).togglePlayPause(),
-                  icon: isLoading
+                  icon: isLoading && !isPlaying
                       ? const SizedBox(
                           width: 20,
                           height: 20,

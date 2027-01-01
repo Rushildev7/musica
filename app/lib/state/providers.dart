@@ -671,23 +671,32 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       : super(const PlaybackStateModel()) {
     _handler.onSkipToNext = skipNext;
     _handler.onSkipToPrevious = skipPrevious;
-    _handler.player.playingStream.listen((playing) {
-      state = state.copyWith(isPlaying: playing);
+    _handler.player.playerStateStream.listen((ps) {
+      final proc = ps.processingState;
+      final loading =
+          proc == ProcessingState.loading || proc == ProcessingState.buffering;
+      state = state.copyWith(
+        isPlaying: ps.playing,
+        isLoading: loading,
+      );
+      if (proc == ProcessingState.completed) {
+        _onTrackCompleted();
+      }
     });
     _handler.player.positionStream.listen((pos) {
-      state = state.copyWith(position: pos);
+      final actualPlaying = _handler.player.playing;
+      final actualLoading =
+          _handler.player.processingState == ProcessingState.loading ||
+              _handler.player.processingState == ProcessingState.buffering;
+      state = state.copyWith(
+        position: pos,
+        isPlaying: actualPlaying,
+        isLoading: actualLoading,
+      );
       _maybeTriggerCrossfade(pos);
     });
     _handler.player.durationStream.listen((dur) {
       if (dur != null) state = state.copyWith(duration: dur);
-    });
-    _handler.player.processingStateStream.listen((ps) {
-      final loading =
-          ps == ProcessingState.loading || ps == ProcessingState.buffering;
-      state = state.copyWith(isLoading: loading);
-      if (ps == ProcessingState.completed) {
-        _onTrackCompleted();
-      }
     });
     _handler.player.playbackEventStream.listen(
       (_) {},
@@ -728,13 +737,14 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
           track: track,
           url: localPath,
           isLocalFile: true,
+          initialPosition:
+              resumePos > const Duration(seconds: 1) ? resumePos : null,
         );
-        if (resumePos > const Duration(seconds: 1)) {
-          await _handler.seek(resumePos);
-        }
         state = state.copyWith(
           playingOffline: true,
-          activeClientName: localPath.contains('musica_downloads') ? 'OFFLINE' : 'CACHE',
+          isLoading: false,
+          activeClientName:
+              localPath.contains('musica_downloads') ? 'OFFLINE' : 'CACHE',
           clearError: true,
         );
         return;
@@ -770,15 +780,15 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         track: track,
         url: proxyUrl,
         isLocalFile: false,
+        initialPosition:
+            resumePos > const Duration(seconds: 1) ? resumePos : null,
       );
-      if (resumePos > const Duration(seconds: 1)) {
-        await _handler.seek(resumePos);
-      }
       state = state.copyWith(
         activeBitrateKbps: direct.bitrateKbps,
         activeCodecLabel: direct.codecLabel,
         activeClientName: direct.clientName,
         playingOffline: false,
+        isLoading: false,
         clearError: true,
       );
     } catch (_) {
@@ -911,7 +921,11 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       }
       _crossfadingOut = false;
       _shufflePlayedIds.add(track.videoId);
-      state = state.copyWith(clearError: true);
+      state = state.copyWith(
+        isPlaying: true,
+        isLoading: false,
+        clearError: true,
+      );
       unawaited(_prefetchNextInQueue());
     } catch (_) {
       if (seq != _playRequestSeq) return;
@@ -944,19 +958,19 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
   Future<void> togglePlayPause() async {
     final track = state.currentTrack;
     if (track == null) return;
-    if (state.isPlaying) {
-      await _handler.pause();
-      return;
-    }
-    // If ExoPlayer/AVPlayer dropped to idle (e.g. after a stream drop),
-    // calling play() alone does nothing — re-resolve/resume from cache at current position.
+    // Always read ground truth from the native player instead of cached state.
     if (_handler.player.processingState == ProcessingState.idle) {
       _autoRetriedVideoId = null;
       await _handleMidStreamError(Exception('Manual resume after idle'));
       return;
     }
-    state = state.copyWith(clearError: true);
-    await _handler.play();
+    if (_handler.player.playing) {
+      state = state.copyWith(isPlaying: false, isLoading: false);
+      await _handler.pause();
+    } else {
+      state = state.copyWith(isPlaying: true, clearError: true);
+      await _handler.play();
+    }
   }
 
   Future<void> seek(Duration position) => _handler.seek(position);
