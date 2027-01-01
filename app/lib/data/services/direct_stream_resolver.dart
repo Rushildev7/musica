@@ -3,31 +3,48 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 class ResolvedStream {
   final String url;
   final int bitrateKbps;
   final String codecLabel;
   final Map<String, String> headers;
+  final int? contentLength;
 
   const ResolvedStream({
     required this.url,
     required this.bitrateKbps,
     required this.codecLabel,
     this.headers = const {},
+    this.contentLength,
   });
 }
 
-/// Multi-layer client-side audio resolver running directly from the phone's IP:
-/// 1. `youtube_explode_dart` 3.x (Android/iOS native YT extraction, fast & residential IP)
-/// 2. Public Piped API fallback (if YouTube rotates cipher)
-/// Also manages real offline `.m4a` audio downloads in app storage.
+/// Ultra-fast direct client-side YouTube Music audio resolver.
+/// Calls YouTube's InnerTube `/youtubei/v1/player` API directly from the phone's IP:
+/// 1. ANDROID client (`20.10.38`) — returns direct playable m4a/opus URLs in <1s
+/// 2. IOS client (`20.10.4`) — instant secondary fallback
+/// 3. Public Piped API fallback
+/// Also manages real offline `.m4a` audio downloads in app documents storage.
 class DirectStreamResolver {
   DirectStreamResolver._();
 
-  static final YoutubeExplode _yt = YoutubeExplode();
   static final Map<String, ({ResolvedStream stream, DateTime expiresAt})> _cache = {};
+
+  static const _innertubeClients = [
+    (
+      name: 'IOS',
+      version: '20.10.4',
+      userAgent:
+          'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    ),
+    (
+      name: 'ANDROID',
+      version: '20.10.38',
+      userAgent:
+          'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+    ),
+  ];
 
   static const _pipedInstances = [
     'https://api.piped.private.coffee',
@@ -45,17 +62,19 @@ class DirectStreamResolver {
       return cached.stream;
     }
 
-    // Layer 1: youtube_explode_dart 3.x (direct from device residential/mobile IP)
-    final exploded = await _tryYoutubeExplode(videoId, quality);
-    if (exploded != null) {
-      _cache[cacheKey] = (
-        stream: exploded,
-        expiresAt: DateTime.now().add(const Duration(minutes: 25)),
-      );
-      return exploded;
+    // Layer 1 & 2: Direct InnerTube ANDROID & IOS clients (super fast, zero proxy)
+    for (final client in _innertubeClients) {
+      final resolved = await _tryInnerTubeClient(videoId, quality, client);
+      if (resolved != null) {
+        _cache[cacheKey] = (
+          stream: resolved,
+          expiresAt: DateTime.now().add(const Duration(minutes: 25)),
+        );
+        return resolved;
+      }
     }
 
-    // Layer 2: Public Piped instances fallback
+    // Layer 3: Public Piped API fallback
     final piped = await _tryPipedFallback(videoId, quality);
     if (piped != null) {
       _cache[cacheKey] = (
@@ -68,54 +87,86 @@ class DirectStreamResolver {
     return null;
   }
 
-  static Future<ResolvedStream?> _tryYoutubeExplode(
+  static Future<ResolvedStream?> _tryInnerTubeClient(
     String videoId,
     String quality,
+    ({String name, String version, String userAgent}) client,
   ) async {
     try {
-      final manifest = await _yt.videos.streamsClient
-          .getManifest(
-            videoId,
-            ytClients: [
-              YoutubeApiClient.ios,
-              YoutubeApiClient.androidVr,
-              YoutubeApiClient.android,
-            ],
+      final resp = await http
+          .post(
+            Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': client.userAgent,
+            },
+            body: jsonEncode({
+              'videoId': videoId,
+              'racyCheckOk': true,
+              'contentCheckOk': true,
+              'context': {
+                'client': {
+                  'clientName': client.name,
+                  'clientVersion': client.version,
+                  'hl': 'en',
+                  'gl': 'US',
+                },
+              },
+            }),
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 7));
 
-      final audioStreams = manifest.audioOnly.toList();
-      if (audioStreams.isEmpty) return null;
+      if (resp.statusCode != 200) return null;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final streamingData = data['streamingData'];
+      if (streamingData is! Map<String, dynamic>) return null;
 
-      // Prefer m4a/mp4 for universal ExoPlayer + AVPlayer compatibility
-      final mp4Streams = audioStreams
-          .where((s) => s.container == StreamContainer.mp4)
+      final adaptive =
+          (streamingData['adaptiveFormats'] as List<dynamic>?) ?? const [];
+      final audioFormats = adaptive
+          .whereType<Map<String, dynamic>>()
+          .where((f) {
+            final mime = f['mimeType']?.toString() ?? '';
+            final url = f['url']?.toString() ?? '';
+            return mime.startsWith('audio/') && url.isNotEmpty;
+          })
+          .toList();
+
+      if (audioFormats.isEmpty) return null;
+
+      // Prefer audio/mp4 (m4a/AAC) for universal Android ExoPlayer + iOS AVPlayer support
+      final mp4 = audioFormats
+          .where((f) => (f['mimeType']?.toString() ?? '').contains('audio/mp4'))
           .toList()
-        ..sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
-      final candidates = mp4Streams.isNotEmpty
-          ? mp4Streams
-          : (audioStreams
-            ..sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond)));
+        ..sort((a, b) => ((a['bitrate'] as num?) ?? 0)
+            .compareTo((b['bitrate'] as num?) ?? 0));
+      final candidates = mp4.isNotEmpty
+          ? mp4
+          : (audioFormats
+            ..sort((a, b) => ((a['bitrate'] as num?) ?? 0)
+                .compareTo((b['bitrate'] as num?) ?? 0)));
 
-      AudioOnlyStreamInfo chosen;
-      switch (quality) {
-        case 'low':
-          chosen = candidates.first;
-        case 'medium':
-          chosen = candidates[candidates.length ~/ 2];
-        default:
-          chosen = candidates.last;
-      }
+      final chosen = switch (quality) {
+        'low' => candidates.first,
+        'medium' => candidates[candidates.length ~/ 2],
+        _ => candidates.last,
+      };
 
-      final kbps = (chosen.bitrate.bitsPerSecond / 1000).round();
+      final url = chosen['url'].toString();
+      final mime = chosen['mimeType']?.toString() ?? '';
+      final bps = ((chosen['bitrate'] as num?) ?? 128000).toDouble();
+      final kbps = (bps / 1000).round().clamp(32, 512);
+      final clenRaw = chosen['contentLength'];
+      final contentLength = clenRaw is int
+          ? clenRaw
+          : int.tryParse(clenRaw?.toString() ?? '');
+
       return ResolvedStream(
-        url: chosen.url.toString(),
-        bitrateKbps: kbps > 0 ? kbps : 128,
-        codecLabel: chosen.container == StreamContainer.mp4 ? 'AAC' : 'Opus',
-        headers: const {
-          'User-Agent':
-              'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
-        },
+        url: url,
+        bitrateKbps: kbps,
+        codecLabel: mime.contains('mp4') ? 'AAC' : 'Opus',
+        headers: {'User-Agent': client.userAgent},
+        contentLength: contentLength,
       );
     } catch (_) {
       return null;
@@ -130,7 +181,7 @@ class DirectStreamResolver {
       try {
         final resp = await http
             .get(Uri.parse('$host/streams/$videoId'))
-            .timeout(const Duration(seconds: 6));
+            .timeout(const Duration(seconds: 5));
         if (resp.statusCode != 200) continue;
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         final rawStreams = (data['audioStreams'] as List<dynamic>?) ?? const [];

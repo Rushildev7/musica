@@ -269,11 +269,12 @@ class _PagedRecentsRows extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pageCount = (tracks.length / 4).ceil();
+    final rowCount = tracks.length.clamp(1, 4);
     final screenW = MediaQuery.of(context).size.width;
     final pageW = (screenW - 44).clamp(260.0, 380.0);
 
     return SizedBox(
-      height: 256,
+      height: rowCount * 64.0,
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         scrollDirection: Axis.horizontal,

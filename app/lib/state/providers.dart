@@ -11,6 +11,7 @@ import '../data/repositories/local_library.dart';
 import '../data/services/api_client.dart';
 import '../data/services/audio_handler.dart';
 import '../data/services/direct_stream_resolver.dart';
+import '../data/services/local_audio_proxy.dart';
 
 final sharedPrefsProvider = Provider<SharedPreferences>((ref) {
   throw UnimplementedError('sharedPrefsProvider must be overridden in main()');
@@ -722,10 +723,17 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         quality: quality,
       );
       if (direct != null) {
-        playableUrl = direct.url;
         bitrateKbps = direct.bitrateKbps;
         codecLabel = direct.codecLabel;
-        streamHeaders = direct.headers;
+        // Pipe through in-app loopback proxy so ExoPlayer/AVPlayer never hit 403
+        playableUrl = await LocalAudioProxy.registerStream(
+          key: '${track.videoId}_$quality',
+          upstreamUrl: direct.url,
+          headers: direct.headers,
+          mimeType: direct.codecLabel == 'AAC' ? 'audio/mp4' : 'audio/webm',
+          contentLength: direct.contentLength,
+        );
+        streamHeaders = null;
       } else {
         // 3. Fallback to backend proxy
         playableUrl = api.audioProxyUrl(track.videoId, quality: quality);
@@ -740,7 +748,6 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     );
 
     try {
-      await applyEqualizerNow();
       final targetVol = state.volume;
       if (settings.crossfadeSeconds > 0) {
         await _handler.setVolume(0.05);
@@ -753,6 +760,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
             headers: streamHeaders,
           )
           .timeout(const Duration(seconds: 14));
+      unawaited(applyEqualizerNow());
       await _handler.setSpeed(state.speed);
       await _handler.setPitch(state.pitch);
       if (settings.crossfadeSeconds > 0) {

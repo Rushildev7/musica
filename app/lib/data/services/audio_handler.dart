@@ -71,8 +71,8 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
     final eq = androidEqualizer;
     if (eq == null) return;
     try {
-      await eq.setEnabled(enabled);
-      final params = await eq.parameters;
+      await eq.setEnabled(enabled).timeout(const Duration(seconds: 2));
+      final params = await eq.parameters.timeout(const Duration(seconds: 2));
       final bands = params.bands;
       for (var i = 0; i < bands.length && i < gainsDb.length; i++) {
         final clamped = gainsDb[i].clamp(params.minDecibels, params.maxDecibels);
