@@ -86,7 +86,7 @@ class DirectStreamResolver {
 
       final chunkBytes = data['chunk_size_bytes'];
       if (chunkBytes is int && chunkBytes >= 256 * 1024) {
-        LocalAudioProxy.chunkSizeBytes = chunkBytes;
+        LocalAudioProxy.chunkSizeBytes = chunkBytes.clamp(256 * 1024, 1024 * 1024);
       }
 
       final rawClients = data['innertube_clients'];

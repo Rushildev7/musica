@@ -60,10 +60,11 @@ async def health() -> dict[str, str]:
 async def get_client_config() -> dict[str, object]:
     """Remote playback configuration so InnerTube client versions & chunking
     can be updated on Render without rebuilding or reinstalling the APK."""
-    chunk_kb = int(os.getenv("MUSICA_CHUNK_KB", "2048"))
+    # YouTube googlevideo.com rejects Range chunks > 1024 KB with 403 Forbidden
+    chunk_kb = int(os.getenv("MUSICA_CHUNK_KB", "768"))
     return {
         "version": 1,
-        "chunk_size_bytes": max(256, min(chunk_kb, 4096)) * 1024,
+        "chunk_size_bytes": max(256, min(chunk_kb, 1024)) * 1024,
         "innertube_clients": [
             {
                 "name": os.getenv("MUSICA_PRIMARY_CLIENT", "IOS"),

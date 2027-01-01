@@ -21,8 +21,8 @@ import 'package:http/http.dart' as http;
 class LocalAudioProxy {
   LocalAudioProxy._();
 
-  static int chunkSizeBytes = 2 * 1024 * 1024; // 2 MB default (overridable by /api/config)
-  static const int _maxCachedChunks = 12; // ~24 MB max RAM
+  static int chunkSizeBytes = 768 * 1024; // 768 KB — safely under googlevideo.com's 1024 KB cap
+  static const int _maxCachedChunks = 24; // ~18 MB max RAM
 
   static HttpServer? _server;
   static int? _port;
@@ -206,7 +206,7 @@ class LocalAudioProxy {
         );
       }
 
-      final chunkSize = chunkSizeBytes.clamp(256 * 1024, 4 * 1024 * 1024);
+      final chunkSize = chunkSizeBytes.clamp(256 * 1024, 1024 * 1024);
       var offset = start;
       Future<Uint8List?>? prefetched;
 

@@ -58,10 +58,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               sliver: SliverToBoxAdapter(
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.waves_rounded,
-                      size: 30,
-                      color: Colors.white.withValues(alpha: 0.9),
+                    const Text(
+                      'Musica.',
+                      style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                      ),
                     ),
                     const Spacer(),
                     IconButton.filledTonal(
