@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'local_audio_proxy.dart';
+
 class ResolvedStream {
   final String url;
   final int bitrateKbps;
@@ -20,25 +22,40 @@ class ResolvedStream {
   });
 }
 
-/// Ultra-fast direct client-side YouTube Music audio resolver.
-/// Calls YouTube's InnerTube `/youtubei/v1/player` API directly from the phone's IP:
-/// 1. ANDROID client (`20.10.38`) — returns direct playable m4a/opus URLs in <1s
-/// 2. IOS client (`20.10.4`) — instant secondary fallback
-/// 3. Public Piped API fallback
-/// Also manages real offline `.m4a` audio downloads in app documents storage.
+class _ClientConfig {
+  final String name;
+  final String version;
+  final String userAgent;
+
+  const _ClientConfig({
+    required this.name,
+    required this.version,
+    required this.userAgent,
+  });
+}
+
+/// Ultra-fast direct client-side YouTube Music audio resolver with remote
+/// `/api/config` future-proofing from Render:
+/// 1. Pulls latest InnerTube client versions & chunk size from Render `/api/config`
+///    (so bumping a deprecated client never requires rebuilding the APK).
+/// 2. Tries IOS → ANDROID InnerTube clients directly from the phone's IP.
+/// 3. Falls back to public Piped instances if needed.
+/// Also manages real offline `.m4a` audio downloads in app storage.
 class DirectStreamResolver {
   DirectStreamResolver._();
 
+  static final http.Client _sharedClient = http.Client();
   static final Map<String, ({ResolvedStream stream, DateTime expiresAt})> _cache = {};
+  static DateTime? _configLoadedAt;
 
-  static const _innertubeClients = [
-    (
+  static List<_ClientConfig> _innertubeClients = const [
+    _ClientConfig(
       name: 'IOS',
       version: '20.10.4',
       userAgent:
           'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
     ),
-    (
+    _ClientConfig(
       name: 'ANDROID',
       version: '20.10.38',
       userAgent:
@@ -46,11 +63,69 @@ class DirectStreamResolver {
     ),
   ];
 
-  static const _pipedInstances = [
+  static List<String> _pipedInstances = const [
     'https://api.piped.private.coffee',
     'https://pipedapi.kavin.rocks',
     'https://pipedapi.tokhmi.xyz',
   ];
+
+  /// Fetches remote InnerTube client versions & proxy chunk size from `/api/config`.
+  /// Non-blocking and cached for 6 hours; silently falls back to defaults offline.
+  static Future<void> refreshRemoteConfig(String backendBaseUrl) async {
+    if (_configLoadedAt != null &&
+        DateTime.now().difference(_configLoadedAt!).inHours < 6) {
+      return;
+    }
+    try {
+      final clean = backendBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final resp = await _sharedClient
+          .get(Uri.parse('$clean/api/config'))
+          .timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+
+      final chunkBytes = data['chunk_size_bytes'];
+      if (chunkBytes is int && chunkBytes >= 256 * 1024) {
+        LocalAudioProxy.chunkSizeBytes = chunkBytes;
+      }
+
+      final rawClients = data['innertube_clients'];
+      if (rawClients is List && rawClients.isNotEmpty) {
+        final parsed = rawClients
+            .whereType<Map<String, dynamic>>()
+            .where((c) =>
+                (c['name']?.toString() ?? '').isNotEmpty &&
+                (c['version']?.toString() ?? '').isNotEmpty &&
+                (c['user_agent']?.toString() ?? '').isNotEmpty)
+            .map(
+              (c) => _ClientConfig(
+                name: c['name'].toString(),
+                version: c['version'].toString(),
+                userAgent: c['user_agent'].toString(),
+              ),
+            )
+            .toList();
+        if (parsed.isNotEmpty) {
+          _innertubeClients = parsed;
+        }
+      }
+
+      final rawPiped = data['piped_instances'];
+      if (rawPiped is List && rawPiped.isNotEmpty) {
+        final parsed = rawPiped
+            .map((e) => e.toString().trim())
+            .where((s) => s.startsWith('http'))
+            .toList();
+        if (parsed.isNotEmpty) {
+          _pipedInstances = parsed;
+        }
+      }
+
+      _configLoadedAt = DateTime.now();
+    } catch (_) {
+      // Keep built-in defaults silently
+    }
+  }
 
   static Future<ResolvedStream?> resolveAudioStream(
     String videoId, {
@@ -62,7 +137,6 @@ class DirectStreamResolver {
       return cached.stream;
     }
 
-    // Layer 1 & 2: Direct InnerTube ANDROID & IOS clients (super fast, zero proxy)
     for (final client in _innertubeClients) {
       final resolved = await _tryInnerTubeClient(videoId, quality, client);
       if (resolved != null) {
@@ -74,7 +148,6 @@ class DirectStreamResolver {
       }
     }
 
-    // Layer 3: Public Piped API fallback
     final piped = await _tryPipedFallback(videoId, quality);
     if (piped != null) {
       _cache[cacheKey] = (
@@ -90,12 +163,14 @@ class DirectStreamResolver {
   static Future<ResolvedStream?> _tryInnerTubeClient(
     String videoId,
     String quality,
-    ({String name, String version, String userAgent}) client,
+    _ClientConfig client,
   ) async {
     try {
-      final resp = await http
+      final resp = await _sharedClient
           .post(
-            Uri.parse('https://www.youtube.com/youtubei/v1/player?prettyPrint=false'),
+            Uri.parse(
+              'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+            ),
             headers: {
               'Content-Type': 'application/json',
               'User-Agent': client.userAgent,
@@ -123,18 +198,14 @@ class DirectStreamResolver {
 
       final adaptive =
           (streamingData['adaptiveFormats'] as List<dynamic>?) ?? const [];
-      final audioFormats = adaptive
-          .whereType<Map<String, dynamic>>()
-          .where((f) {
-            final mime = f['mimeType']?.toString() ?? '';
-            final url = f['url']?.toString() ?? '';
-            return mime.startsWith('audio/') && url.isNotEmpty;
-          })
-          .toList();
+      final audioFormats = adaptive.whereType<Map<String, dynamic>>().where((f) {
+        final mime = f['mimeType']?.toString() ?? '';
+        final url = f['url']?.toString() ?? '';
+        return mime.startsWith('audio/') && url.isNotEmpty;
+      }).toList();
 
       if (audioFormats.isEmpty) return null;
 
-      // Prefer audio/mp4 (m4a/AAC) for universal Android ExoPlayer + iOS AVPlayer support
       final mp4 = audioFormats
           .where((f) => (f['mimeType']?.toString() ?? '').contains('audio/mp4'))
           .toList()
@@ -179,7 +250,7 @@ class DirectStreamResolver {
   ) async {
     for (final host in _pipedInstances) {
       try {
-        final resp = await http
+        final resp = await _sharedClient
             .get(Uri.parse('$host/streams/$videoId'))
             .timeout(const Duration(seconds: 5));
         if (resp.statusCode != 200) continue;
@@ -249,7 +320,7 @@ class DirectStreamResolver {
       final targetUrl = stream?.url ?? fallbackUrl;
       if (targetUrl == null) return null;
 
-      final resp = await http
+      final resp = await _sharedClient
           .get(Uri.parse(targetUrl), headers: stream?.headers)
           .timeout(const Duration(seconds: 90));
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;

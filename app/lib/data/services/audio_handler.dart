@@ -12,16 +12,28 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
   late final AudioPlayer player;
 
   MusicaAudioHandler() {
+    const loadConfig = AudioLoadConfiguration(
+      androidLoadControl: AndroidLoadControl(
+        minBufferDuration: Duration(seconds: 20),
+        maxBufferDuration: Duration(seconds: 60),
+        bufferForPlaybackDuration: Duration(milliseconds: 2000),
+        bufferForPlaybackAfterRebufferDuration: Duration(seconds: 4),
+      ),
+      darwinLoadControl: DarwinLoadControl(
+        preferredForwardBufferDuration: Duration(seconds: 30),
+      ),
+    );
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       androidEqualizer = AndroidEqualizer();
       player = AudioPlayer(
+        audioLoadConfiguration: loadConfig,
         audioPipeline: AudioPipeline(
           androidAudioEffects: [androidEqualizer!],
         ),
       );
     } else {
       androidEqualizer = null;
-      player = AudioPlayer();
+      player = AudioPlayer(audioLoadConfiguration: loadConfig);
     }
     _initSession();
     _pipePlaybackEvents();

@@ -7,6 +7,7 @@ import '../../core/widgets/animated_mesh_backdrop.dart';
 import '../../data/models/track.dart';
 import '../../state/providers.dart';
 import '../player/track_menu_sheet.dart';
+import '../shell/mini_player.dart';
 
 /// Full Album Detail Page backed by `GET /api/album/{browse_id}`.
 class AlbumDetailScreen extends ConsumerStatefulWidget {
@@ -46,6 +47,11 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         .maybeWhen(data: (c) => c, orElse: () => ArtworkColors.fallback);
 
     return Scaffold(
+      extendBody: true,
+      bottomNavigationBar: const SafeArea(
+        minimum: EdgeInsets.fromLTRB(14, 0, 14, 12),
+        child: MiniPlayer(),
+      ),
       body: AnimatedMeshBackdrop(
         colors: artworkColors,
         child: FutureBuilder<AlbumDetailData?>(

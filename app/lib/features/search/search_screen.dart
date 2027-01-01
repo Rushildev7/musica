@@ -11,6 +11,7 @@ import '../../data/models/track.dart';
 import '../../state/providers.dart';
 import '../artist/artist_detail_screen.dart';
 import '../player/track_menu_sheet.dart';
+import '../shell/mini_player.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -96,9 +97,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 20, 10),
             child: Row(
@@ -271,6 +274,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 ),
                               ),
           ),
+        ],
+      ),
+          if (Navigator.canPop(context))
+            const Positioned(
+              left: 14,
+              right: 14,
+              bottom: 12,
+              child: SafeArea(top: false, child: MiniPlayer()),
+            ),
         ],
       ),
     );

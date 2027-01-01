@@ -9,6 +9,7 @@ import '../../data/models/track.dart';
 import '../../state/providers.dart';
 import '../player/track_menu_sheet.dart';
 import '../settings/settings_screen.dart';
+import '../shell/mini_player.dart';
 
 /// Listen Now (Home) screen matching Screenshot 6.
 class HomeScreen extends ConsumerStatefulWidget {
@@ -70,6 +71,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => const Scaffold(
+                            extendBody: true,
+                            bottomNavigationBar: SafeArea(
+                              minimum: EdgeInsets.fromLTRB(14, 0, 14, 12),
+                              child: MiniPlayer(),
+                            ),
                             body: SettingsScreen(),
                           ),
                         ),

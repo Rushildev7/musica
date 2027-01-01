@@ -7,6 +7,7 @@ import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/animated_mesh_backdrop.dart';
 import '../../data/models/track.dart';
 import '../../state/providers.dart';
+import '../shell/mini_player.dart';
 
 class PlaylistDetailScreen extends ConsumerWidget {
   final String title;
@@ -38,6 +39,11 @@ class PlaylistDetailScreen extends ConsumerWidget {
             tracks;
 
     return Scaffold(
+      extendBody: true,
+      bottomNavigationBar: const SafeArea(
+        minimum: EdgeInsets.fromLTRB(14, 0, 14, 12),
+        child: MiniPlayer(),
+      ),
       body: AnimatedMeshBackdrop(
         colors: artworkColors,
         blurIntensity: blurIntensity,

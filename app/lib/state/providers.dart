@@ -717,7 +717,9 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       isLocal = true;
       codecLabel = 'Offline';
     } else {
-      // 2. Resolve directly on phone IP first (fast, avoids cloud bot-blocks!)
+      // 2. Refresh remote /api/config in background (non-blocking)
+      unawaited(DirectStreamResolver.refreshRemoteConfig(settings.backendUrl));
+      // 3. Resolve directly on phone IP first (fast, avoids cloud bot-blocks!)
       final direct = await DirectStreamResolver.resolveAudioStream(
         track.videoId,
         quality: quality,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import AsyncIterator
 
 import httpx
@@ -53,6 +54,40 @@ streams = StreamResolver(ttl_seconds=1800)
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "musica-backend", "version": "0.1.0"}
+
+
+@app.get("/api/config")
+async def get_client_config() -> dict[str, object]:
+    """Remote playback configuration so InnerTube client versions & chunking
+    can be updated on Render without rebuilding or reinstalling the APK."""
+    chunk_kb = int(os.getenv("MUSICA_CHUNK_KB", "2048"))
+    return {
+        "version": 1,
+        "chunk_size_bytes": max(256, min(chunk_kb, 4096)) * 1024,
+        "innertube_clients": [
+            {
+                "name": os.getenv("MUSICA_PRIMARY_CLIENT", "IOS"),
+                "version": os.getenv("MUSICA_PRIMARY_CLIENT_VERSION", "20.10.4"),
+                "user_agent": os.getenv(
+                    "MUSICA_PRIMARY_UA",
+                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                ),
+            },
+            {
+                "name": os.getenv("MUSICA_SECONDARY_CLIENT", "ANDROID"),
+                "version": os.getenv("MUSICA_SECONDARY_CLIENT_VERSION", "20.10.38"),
+                "user_agent": os.getenv(
+                    "MUSICA_SECONDARY_UA",
+                    "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
+                ),
+            },
+        ],
+        "piped_instances": [
+            "https://api.piped.private.coffee",
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.tokhmi.xyz",
+        ],
+    }
 
 
 @app.get("/api/home", response_model=HomeResponse)
