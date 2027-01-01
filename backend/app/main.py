@@ -4,22 +4,25 @@ import logging
 from typing import AsyncIterator
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from .models import (
     AlbumDetail,
     ArtistDetail,
+    ArtistSearchItem,
     HomeResponse,
     LyricsResponse,
     PlaylistDetail,
+    PlaylistSummary,
     QualityPreset,
     QueueResponse,
     RadioTuneRequest,
     ResolveLinesRequest,
     SearchResponse,
     StreamInfo,
+    Track,
     TranslateLyricsRequest,
     TranslateLyricsResponse,
 )
@@ -99,6 +102,45 @@ async def get_album(browse_id: str) -> AlbumDetail:
     except Exception as exc:
         logger.exception("Album failed for browse_id=%s", browse_id)
         raise HTTPException(status_code=502, detail=f"Album fetch failed: {exc}") from exc
+
+
+@app.get("/api/search/artists", response_model=list[ArtistSearchItem])
+async def search_artists(
+    q: str = Query(..., min_length=1, max_length=120),
+    limit: int = Query(20, ge=1, le=40),
+) -> list[ArtistSearchItem]:
+    try:
+        return ytmusic.search_artists(q.strip(), limit=limit)
+    except Exception as exc:
+        logger.exception("Artist search failed for query=%s", q)
+        raise HTTPException(status_code=502, detail=f"Artist search failed: {exc}") from exc
+
+
+@app.get("/api/me/playlists", response_model=list[PlaylistSummary])
+async def get_my_playlists(
+    x_ytmusic_cookie: str | None = Header(default=None),
+) -> list[PlaylistSummary]:
+    if not x_ytmusic_cookie or not x_ytmusic_cookie.strip():
+        raise HTTPException(status_code=401, detail="Missing X-YTMusic-Cookie header")
+    try:
+        return ytmusic.get_user_playlists(x_ytmusic_cookie)
+    except Exception as exc:
+        logger.exception("Failed to load user playlists")
+        raise HTTPException(status_code=401, detail=f"Auth or playlist fetch failed: {exc}") from exc
+
+
+@app.get("/api/me/liked", response_model=list[Track])
+async def get_my_liked(
+    x_ytmusic_cookie: str | None = Header(default=None),
+    limit: int = Query(100, ge=1, le=200),
+) -> list[Track]:
+    if not x_ytmusic_cookie or not x_ytmusic_cookie.strip():
+        raise HTTPException(status_code=401, detail="Missing X-YTMusic-Cookie header")
+    try:
+        return ytmusic.get_user_liked_songs(x_ytmusic_cookie, limit=limit)
+    except Exception as exc:
+        logger.exception("Failed to load user liked songs")
+        raise HTTPException(status_code=401, detail=f"Auth or liked fetch failed: {exc}") from exc
 
 
 @app.get("/api/artist/{browse_id}", response_model=ArtistDetail)
@@ -201,6 +243,7 @@ async def get_stream_info(
     request: Request,
     quality: QualityPreset = Query("adaptive"),
     refresh: bool = False,
+    x_ytmusic_cookie: str | None = Header(default=None),
 ) -> StreamInfo:
     base_url = str(request.base_url).rstrip("/")
     try:
@@ -209,6 +252,7 @@ async def get_stream_info(
             quality=quality,
             base_url=base_url,
             force_refresh=refresh,
+            cookie_header=x_ytmusic_cookie,
         )
     except Exception as exc:
         logger.exception("Stream resolution failed for video_id=%s", video_id)
@@ -220,6 +264,7 @@ async def proxy_audio_stream(
     video_id: str,
     request: Request,
     quality: QualityPreset = Query("adaptive"),
+    x_ytmusic_cookie: str | None = Header(default=None),
 ) -> StreamingResponse:
     """Streams audio bytes with HTTP Range support so ExoPlayer (Android) & AVPlayer (iOS) can seek smoothly."""
     base_url = str(request.base_url).rstrip("/")
@@ -228,6 +273,7 @@ async def proxy_audio_stream(
             video_id=video_id,
             quality=quality,
             base_url=base_url,
+            cookie_header=x_ytmusic_cookie,
         )
     except Exception as exc:
         logger.exception("Stream proxy resolution failed for video_id=%s", video_id)

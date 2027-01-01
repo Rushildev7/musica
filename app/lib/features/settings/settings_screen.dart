@@ -6,6 +6,7 @@ import '../../core/widgets/expressive_shapes.dart';
 import '../../core/widgets/glass_surface.dart';
 import '../../state/providers.dart';
 import '../player/equalizer_sheet.dart';
+import 'ytmusic_login_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -162,7 +163,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
           GlassSurface(
-            blurSigma: 24 * blurIntensity,
+            useBlur: false,
+            opacity: 0.48,
+            padding: const EdgeInsets.all(6),
+            child: ListTile(
+              leading: const Icon(Icons.account_circle_rounded, color: Color(0xFFFF4F79)),
+              title: Text(
+                settings.isYtMusicLoggedIn
+                    ? 'YouTube Music Connected'
+                    : 'Sign in to YouTube Music',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('Sync playlists, liked songs & recommendations'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => YTMusicLoginSheet.show(context),
+            ),
+          ),
+          const SizedBox(height: 16),
+          GlassSurface(
+            useBlur: false,
             opacity: 0.48,
             padding: const EdgeInsets.all(6),
             child: ListTile(

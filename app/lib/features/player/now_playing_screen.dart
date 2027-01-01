@@ -73,18 +73,19 @@ class NowPlayingScreen extends ConsumerWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Base blurred artwork tint
+            // Base blurred artwork tint (downscaled 240px texture for silky 120Hz!)
             if (track.thumbnailUrl != null)
               CachedNetworkImage(
                 imageUrl: track.thumbnailUrl!,
                 fit: BoxFit.cover,
+                memCacheWidth: 240,
               )
             else
               ColoredBox(color: artworkColors.primary),
             BackdropFilter(
               filter: ImageFilter.blur(
-                sigmaX: 56 * settings.blurIntensity,
-                sigmaY: 56 * settings.blurIntensity,
+                sigmaX: (22 * settings.blurIntensity).clamp(6.0, 28.0),
+                sigmaY: (22 * settings.blurIntensity).clamp(6.0, 28.0),
               ),
               child: Container(
                 decoration: BoxDecoration(

@@ -6,6 +6,7 @@ import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/glass_surface.dart';
 import '../../state/providers.dart';
 import '../replay/replay_screen.dart';
+import '../settings/ytmusic_login_sheet.dart';
 import 'playlist_detail_screen.dart';
 
 /// Library tab matching Screenshot 2:
@@ -549,6 +550,12 @@ class LibraryScreen extends ConsumerWidget {
                     icon: const Icon(Icons.save_alt_rounded, size: 18),
                     label: const Text('Backup / Restore'),
                   ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: () => YTMusicLoginSheet.show(context),
+                    icon: const Icon(Icons.sync_rounded, size: 18),
+                    label: const Text('YT Music Login'),
+                  ),
                 ],
               ),
             ),
@@ -681,8 +688,8 @@ class _SmallLibraryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassSurface(
+      useBlur: false,
       borderRadius: ExpressiveRadii.md,
-      blurSigma: 20 * blurIntensity,
       opacity: 0.44,
       padding: const EdgeInsets.all(14),
       onTap: onTap,

@@ -25,6 +25,7 @@ class LocalLibraryStorage {
   static const _eqEnabledKey = 'musica_eq_enabled_v1';
   static const _eqPresetKey = 'musica_eq_preset_v1';
   static const _eqBandsKey = 'musica_eq_bands_v1';
+  static const _ytCookieKey = 'musica_ytmusic_cookie_v1';
 
   final SharedPreferences _prefs;
 
@@ -112,6 +113,10 @@ class LocalLibraryStorage {
 
   Future<void> saveEqBands(List<double> bands) =>
       _prefs.setString(_eqBandsKey, jsonEncode(bands));
+
+  String loadYtMusicCookie() => _prefs.getString(_ytCookieKey) ?? '';
+  Future<void> saveYtMusicCookie(String cookie) =>
+      _prefs.setString(_ytCookieKey, cookie.trim());
 
   String exportBackupJson() {
     final payload = {

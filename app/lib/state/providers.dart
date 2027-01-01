@@ -10,6 +10,7 @@ import '../data/models/track.dart';
 import '../data/repositories/local_library.dart';
 import '../data/services/api_client.dart';
 import '../data/services/audio_handler.dart';
+import '../data/services/direct_stream_resolver.dart';
 
 final sharedPrefsProvider = Provider<SharedPreferences>((ref) {
   throw UnimplementedError('sharedPrefsProvider must be overridden in main()');
@@ -36,6 +37,9 @@ class AppSettings {
   final bool eqEnabled;
   final String eqPreset;
   final List<double> eqBands;
+  final String ytMusicCookie;
+
+  bool get isYtMusicLoggedIn => ytMusicCookie.trim().isNotEmpty;
 
   const AppSettings({
     required this.backendUrl,
@@ -48,6 +52,7 @@ class AppSettings {
     this.eqEnabled = false,
     this.eqPreset = 'Flat',
     this.eqBands = const [0, 0, 0, 0, 0],
+    this.ytMusicCookie = '',
   });
 
   static const Map<String, List<double>> eqPresets = {
@@ -78,6 +83,7 @@ class AppSettings {
     bool? eqEnabled,
     String? eqPreset,
     List<double>? eqBands,
+    String? ytMusicCookie,
   }) =>
       AppSettings(
         backendUrl: backendUrl ?? this.backendUrl,
@@ -90,6 +96,7 @@ class AppSettings {
         eqEnabled: eqEnabled ?? this.eqEnabled,
         eqPreset: eqPreset ?? this.eqPreset,
         eqBands: eqBands ?? this.eqBands,
+        ytMusicCookie: ytMusicCookie ?? this.ytMusicCookie,
       );
 }
 
@@ -109,6 +116,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
             eqEnabled: _storage.loadEqEnabled(),
             eqPreset: _storage.loadEqPreset(),
             eqBands: _storage.loadEqBands(),
+            ytMusicCookie: _storage.loadYtMusicCookie(),
           ),
         );
 
@@ -169,6 +177,12 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     await _storage.saveEqBands(updated);
     state = state.copyWith(eqPreset: 'Custom', eqBands: updated);
   }
+
+  Future<void> setYtMusicCookie(String cookie) async {
+    final cleaned = cookie.trim();
+    await _storage.saveYtMusicCookie(cleaned);
+    state = state.copyWith(ytMusicCookie: cleaned);
+  }
 }
 
 final settingsProvider =
@@ -178,7 +192,10 @@ final settingsProvider =
 
 final apiClientProvider = Provider<MusicaApiClient>((ref) {
   final settings = ref.watch(settingsProvider);
-  return MusicaApiClient(baseUrl: settings.backendUrl);
+  return MusicaApiClient(
+    baseUrl: settings.backendUrl,
+    ytMusicCookie: settings.ytMusicCookie,
+  );
 });
 
 // ---------------- Local Library & Play History ----------------
@@ -658,11 +675,18 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     lib.recordPlay(track, listenedSeconds: track.durationSeconds ?? 180);
 
     final api = _ref.read(apiClientProvider);
-    final quality = _ref.read(settingsProvider).audioQuality;
-    final url = api.audioProxyUrl(track.videoId, quality: quality);
+    final settings = _ref.read(settingsProvider);
+    final quality = settings.audioQuality;
+
+    // 1. Resolve directly on the user's phone IP first (fast, avoids cloud bot-blocks!)
+    String? playableUrl = await DirectStreamResolver.resolveAudioUrl(
+      track.videoId,
+      quality: quality,
+    );
+    // 2. Fallback to backend proxy if direct fails
+    playableUrl ??= api.audioProxyUrl(track.videoId, quality: quality);
 
     try {
-      final settings = _ref.read(settingsProvider);
       await _handler.applyEqualizer(
         enabled: settings.eqEnabled,
         gainsDb: settings.eqBands,
@@ -671,7 +695,9 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       if (settings.crossfadeSeconds > 0) {
         await _handler.setVolume(0.05);
       }
-      await _handler.playUrl(track: track, url: url);
+      await _handler.playUrl(track: track, url: playableUrl).timeout(
+        const Duration(seconds: 18),
+      );
       await _handler.setSpeed(state.speed);
       await _handler.setPitch(state.pitch);
       if (settings.crossfadeSeconds > 0) {
@@ -685,7 +711,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       state = state.copyWith(
         isLoading: false,
         isPlaying: false,
-        errorMessage: 'Could not play track. Check backend connection.',
+        errorMessage: 'Stream timed out. Tap to retry or check network.',
       );
     }
 

@@ -596,12 +596,9 @@ class _RadioTunerCardState extends ConsumerState<_RadioTunerCard> {
 
   @override
   Widget build(BuildContext context) {
-    final blurIntensity =
-        ref.watch(settingsProvider.select((s) => s.blurIntensity));
-
     return GlassSurface(
+      useBlur: false,
       borderRadius: ExpressiveRadii.lg,
-      blurSigma: 24 * blurIntensity,
       opacity: 0.46,
       padding: const EdgeInsets.all(18),
       child: Column(

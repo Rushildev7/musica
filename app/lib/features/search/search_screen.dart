@@ -9,6 +9,7 @@ import '../../core/widgets/expressive_shapes.dart';
 import '../../core/widgets/glass_surface.dart';
 import '../../data/models/track.dart';
 import '../../state/providers.dart';
+import '../artist/artist_detail_screen.dart';
 import '../player/track_menu_sheet.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
@@ -25,9 +26,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _loading = false;
   String? _error;
   List<Track> _results = const [];
+  List<ArtistSearchItem> _artists = const [];
 
   static const _filters = [
     ('songs', 'Songs'),
+    ('artists', 'Artists'),
     ('videos', 'Videos'),
   ];
 
@@ -43,11 +46,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (value.trim().isEmpty) {
       setState(() {
         _results = const [];
+        _artists = const [];
         _error = null;
       });
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 380), _runSearch);
+    _debounce = Timer(const Duration(milliseconds: 360), _runSearch);
   }
 
   Future<void> _runSearch() async {
@@ -61,13 +65,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     try {
       final api = ref.read(apiClientProvider);
-      final items = await api.search(q, filter: _filter, limit: 25);
-      if (!mounted) return;
-      setState(() {
-        _results = items;
-        _loading = false;
-      });
-    } catch (e) {
+      if (_filter == 'artists') {
+        final items = await api.searchArtists(q, limit: 20);
+        if (!mounted) return;
+        setState(() {
+          _artists = items;
+          _loading = false;
+        });
+      } else {
+        final items = await api.search(q, filter: _filter, limit: 25);
+        if (!mounted) return;
+        setState(() {
+          _results = items;
+          _loading = false;
+        });
+      }
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _error = 'Search failed. Check companion backend connection.';
@@ -108,7 +121,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: GlassSurface(
               borderRadius: ExpressiveRadii.pill,
-              blurSigma: 26 * blurIntensity,
+              blurSigma: 14 * blurIntensity,
               opacity: 0.48,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: TextField(
@@ -117,7 +130,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 onSubmitted: (_) => _runSearch(),
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Songs, artists, albums on YT Music…',
+                  hintText: 'Songs, artists, videos on YT Music…',
                   hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.55)),
                   border: InputBorder.none,
                   icon: const Icon(Icons.search_rounded),
@@ -166,23 +179,97 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           child: Text(_error!, textAlign: TextAlign.center),
                         ),
                       )
-                    : _results.isEmpty
-                        ? Center(
-                            child: Text(
-                              'Find any song on YouTube Music',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.55),
+                    : _filter == 'artists'
+                        ? _artists.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'Search any artist on YouTube Music',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                              )
+                            : ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  4,
+                                  12,
+                                  140,
+                                ),
+                                itemCount: _artists.length,
+                                itemBuilder: (context, idx) {
+                                  final a = _artists[idx];
+                                  return ListTile(
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(
+                                        ExpressiveRadii.md,
+                                      ),
+                                    ),
+                                    leading: CircleAvatar(
+                                      radius: 26,
+                                      backgroundColor:
+                                          Colors.white.withValues(alpha: 0.12),
+                                      backgroundImage: a.thumbnailUrl != null
+                                          ? CachedNetworkImageProvider(
+                                              a.thumbnailUrl!,
+                                            )
+                                          : null,
+                                      child: a.thumbnailUrl == null
+                                          ? const Icon(Icons.person_rounded)
+                                          : null,
+                                    ),
+                                    title: Text(
+                                      a.name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    subtitle: a.subscribers != null
+                                        ? Text(
+                                            a.subscribers!,
+                                            style: TextStyle(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.62),
+                                            ),
+                                          )
+                                        : const Text('Artist'),
+                                    trailing:
+                                        const Icon(Icons.chevron_right_rounded),
+                                    onTap: () => Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => ArtistDetailScreen(
+                                          artistId: a.id,
+                                          artistName: a.name,
+                                          initialThumbnailUrl: a.thumbnailUrl,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              )
+                        : _results.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'Find any song on YouTube Music',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                              )
+                            : ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  4,
+                                  12,
+                                  140,
+                                ),
+                                itemCount: _results.length,
+                                itemBuilder: (context, idx) => _SearchTrackTile(
+                                  track: _results[idx],
+                                  queue: _results,
+                                ),
                               ),
-                            ),
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 180),
-                            itemCount: _results.length,
-                            itemBuilder: (context, idx) => _SearchTrackTile(
-                              track: _results[idx],
-                              queue: _results,
-                            ),
-                          ),
           ),
         ],
       ),
@@ -215,6 +302,7 @@ class _SearchTrackTile extends ConsumerWidget {
                 width: 52,
                 height: 52,
                 fit: BoxFit.cover,
+                memCacheWidth: 144,
               )
             : Container(
                 width: 52,

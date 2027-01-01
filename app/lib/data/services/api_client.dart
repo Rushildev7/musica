@@ -6,10 +6,18 @@ import '../models/track.dart';
 
 class MusicaApiClient {
   final String baseUrl;
+  final String ytMusicCookie;
   final http.Client _client;
 
-  MusicaApiClient({required this.baseUrl, http.Client? client})
-      : _client = client ?? http.Client();
+  MusicaApiClient({
+    required this.baseUrl,
+    this.ytMusicCookie = '',
+    http.Client? client,
+  }) : _client = client ?? http.Client();
+
+  Map<String, String> get _authHeaders => ytMusicCookie.trim().isNotEmpty
+      ? {'X-YTMusic-Cookie': ytMusicCookie.trim()}
+      : const {};
 
   String get _normalizedBase => baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
@@ -118,6 +126,46 @@ class MusicaApiClient {
     if (resp.statusCode != 200) return null;
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     return ArtistDetailData.fromJson(data);
+  }
+
+  Future<List<ArtistSearchItem>> searchArtists(
+    String query, {
+    int limit = 20,
+  }) async {
+    final resp = await _client
+        .get(_uri('/api/search/artists', {'q': query, 'limit': '$limit'}))
+        .timeout(const Duration(seconds: 20));
+    if (resp.statusCode != 200) return const [];
+    final data = jsonDecode(resp.body) as List<dynamic>;
+    return data
+        .whereType<Map<String, dynamic>>()
+        .map(ArtistSearchItem.fromJson)
+        .toList();
+  }
+
+  Future<List<PlaylistSummary>> getMyPlaylists() async {
+    final resp = await _client
+        .get(_uri('/api/me/playlists'), headers: _authHeaders)
+        .timeout(const Duration(seconds: 20));
+    if (resp.statusCode != 200) {
+      throw Exception('Auth failed (${resp.statusCode})');
+    }
+    final data = jsonDecode(resp.body) as List<dynamic>;
+    return data
+        .whereType<Map<String, dynamic>>()
+        .map(PlaylistSummary.fromJson)
+        .toList();
+  }
+
+  Future<List<Track>> getMyLikedSongs({int limit = 100}) async {
+    final resp = await _client
+        .get(_uri('/api/me/liked', {'limit': '$limit'}), headers: _authHeaders)
+        .timeout(const Duration(seconds: 25));
+    if (resp.statusCode != 200) {
+      throw Exception('Auth failed (${resp.statusCode})');
+    }
+    final data = jsonDecode(resp.body) as List<dynamic>;
+    return data.whereType<Map<String, dynamic>>().map(Track.fromJson).toList();
   }
 
   Future<LocalPlaylist?> fetchPlaylistForImport(String playlistId) async {

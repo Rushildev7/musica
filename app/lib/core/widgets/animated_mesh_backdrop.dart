@@ -1,11 +1,11 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 import '../theme/artwork_palette.dart';
 import '../theme/expressive_theme.dart';
 
-/// Performance-isolated ambient blurred color mesh driven by the active album artwork.
+/// Silky 120Hz ambient color mesh driven by the active album artwork.
+/// Uses pure GPU radial gradients without a redundant full-screen BackdropFilter,
+/// eliminating scroll & animation stutters on mobile GPUs.
 class AnimatedMeshBackdrop extends StatelessWidget {
   final ArtworkColors colors;
   final double blurIntensity;
@@ -20,7 +20,7 @@ class AnimatedMeshBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sigma = 60.0 * blurIntensity.clamp(0.2, 1.8);
+    final strength = (0.38 + 0.24 * blurIntensity).clamp(0.25, 0.72);
 
     return Stack(
       fit: StackFit.expand,
@@ -35,10 +35,10 @@ class AnimatedMeshBackdrop extends StatelessWidget {
                 curve: ExpressiveMotion.spatial,
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: const Alignment(-0.75, -0.82),
-                    radius: 1.25,
+                    center: const Alignment(-0.78, -0.84),
+                    radius: 1.35,
                     colors: [
-                      colors.primary.withValues(alpha: 0.56),
+                      colors.primary.withValues(alpha: strength),
                       colors.primary.withValues(alpha: 0.0),
                     ],
                   ),
@@ -49,10 +49,10 @@ class AnimatedMeshBackdrop extends StatelessWidget {
                 curve: ExpressiveMotion.spatial,
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: const Alignment(0.85, -0.15),
-                    radius: 1.15,
+                    center: const Alignment(0.88, -0.18),
+                    radius: 1.28,
                     colors: [
-                      colors.secondary.withValues(alpha: 0.44),
+                      colors.secondary.withValues(alpha: strength * 0.8),
                       colors.secondary.withValues(alpha: 0.0),
                     ],
                   ),
@@ -63,21 +63,16 @@ class AnimatedMeshBackdrop extends StatelessWidget {
                 curve: ExpressiveMotion.spatial,
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: const Alignment(0.1, 0.92),
-                    radius: 1.25,
+                    center: const Alignment(0.12, 0.92),
+                    radius: 1.35,
                     colors: [
-                      colors.accent.withValues(alpha: 0.32),
+                      colors.accent.withValues(alpha: strength * 0.6),
                       colors.accent.withValues(alpha: 0.0),
                     ],
                   ),
                 ),
               ),
-              BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                child: ColoredBox(
-                  color: const Color(0xFF0A0A10).withValues(alpha: 0.28),
-                ),
-              ),
+              const ColoredBox(color: Color(0x300A0A10)),
             ],
           ),
         ),

@@ -10,13 +10,16 @@ from ytmusicapi import YTMusic
 from .models import (
     AlbumDetail,
     AlbumRef,
+    AlbumSummary,
     ArtistDetail,
     ArtistRef,
+    ArtistSearchItem,
     HomeResponse,
     HomeShelf,
     LyricsLine,
     LyricsResponse,
     PlaylistDetail,
+    PlaylistSummary,
     QueueResponse,
     SearchResponse,
     Track,
@@ -302,6 +305,70 @@ class YTMusicService:
             tracks=tracks,
         )
 
+    def _make_client(self, cookie_header: Optional[str] = None) -> YTMusic:
+        if cookie_header and cookie_header.strip():
+            # Build a per-request authenticated YTMusic client using user's cookie
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept": "*/*",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Content-Type": "application/json",
+                "Origin": "https://music.youtube.com",
+                "Cookie": cookie_header.strip(),
+            }
+            return YTMusic(auth=headers)
+        return self._client
+
+    def search_artists(self, query: str, limit: int = 20) -> list[ArtistSearchItem]:
+        raw = self._client.search(query, filter="artists", limit=limit)
+        items: list[ArtistSearchItem] = []
+        seen: set[str] = set()
+        for entry in raw:
+            browse_id = entry.get("browseId")
+            if not browse_id or browse_id in seen:
+                continue
+            seen.add(browse_id)
+            name = entry.get("artist") or entry.get("title") or "Artist"
+            items.append(
+                ArtistSearchItem(
+                    id=browse_id,
+                    name=name,
+                    subscribers=entry.get("subscribers"),
+                    thumbnail_url=_pick_best_thumbnail(entry.get("thumbnails")),
+                )
+            )
+            if len(items) >= limit:
+                break
+        return items
+
+    def get_user_playlists(self, cookie_header: str, limit: int = 50) -> list[PlaylistSummary]:
+        client = self._make_client(cookie_header)
+        raw = client.get_library_playlists(limit=limit)
+        out: list[PlaylistSummary] = []
+        for p in raw or []:
+            pid = p.get("playlistId")
+            if not pid:
+                continue
+            out.append(
+                PlaylistSummary(
+                    id=pid,
+                    title=p.get("title") or "Playlist",
+                    count=str(p.get("count")) if p.get("count") is not None else None,
+                    thumbnail_url=_pick_best_thumbnail(p.get("thumbnails")),
+                )
+            )
+        return out
+
+    def get_user_liked_songs(self, cookie_header: str, limit: int = 100) -> list[Track]:
+        client = self._make_client(cookie_header)
+        raw = client.get_liked_songs(limit=limit)
+        tracks: list[Track] = []
+        for item in (raw.get("tracks") or []):
+            t = _normalize_track(item)
+            if t is not None:
+                tracks.append(t)
+        return tracks
+
     def get_artist(self, browse_id: str) -> ArtistDetail:
         raw = self._client.get_artist(browse_id)
         thumb = _pick_best_thumbnail(raw.get("thumbnails"))
@@ -313,12 +380,28 @@ class YTMusicService:
                 if not t.thumbnail_url:
                     t.thumbnail_url = thumb
                 top_tracks.append(t)
+        albums: list[AlbumSummary] = []
+        albums_section = raw.get("albums") or {}
+        for a in (albums_section.get("results") or []):
+            aid = a.get("browseId")
+            if not aid:
+                continue
+            albums.append(
+                AlbumSummary(
+                    id=aid,
+                    title=a.get("title") or "Album",
+                    year=str(a.get("year")) if a.get("year") else None,
+                    thumbnail_url=_pick_best_thumbnail(a.get("thumbnails")),
+                )
+            )
         return ArtistDetail(
             id=browse_id,
             name=raw.get("name") or "Artist",
             thumbnail_url=thumb,
             subscribers=raw.get("subscribers"),
+            description=raw.get("description"),
             top_tracks=top_tracks,
+            albums=albums,
         )
 
     def get_playlist(self, playlist_id: str, limit: int = 100) -> PlaylistDetail:

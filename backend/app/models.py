@@ -91,12 +91,35 @@ class AlbumDetail(BaseModel):
     tracks: list[Track] = Field(default_factory=list)
 
 
+class ArtistSearchItem(BaseModel):
+    id: str
+    name: str
+    subscribers: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+
+
 class ArtistDetail(BaseModel):
     id: str
     name: str
     thumbnail_url: Optional[str] = None
     subscribers: Optional[str] = None
+    description: Optional[str] = None
     top_tracks: list[Track] = Field(default_factory=list)
+    albums: list["AlbumSummary"] = Field(default_factory=list)
+
+
+class AlbumSummary(BaseModel):
+    id: str
+    title: str
+    year: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+
+
+class PlaylistSummary(BaseModel):
+    id: str
+    title: str
+    count: Optional[str] = None
+    thumbnail_url: Optional[str] = None
 
 
 class PlaylistDetail(BaseModel):
