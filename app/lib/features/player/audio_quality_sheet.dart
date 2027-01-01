@@ -162,9 +162,14 @@ class AudioQualitySheet extends ConsumerWidget {
                               value: settings.lifelikeFirstSeconds,
                               activeThumbColor: Colors.white,
                               activeTrackColor: const Color(0xFF64D2FF),
-                              onChanged: (v) => ref
-                                  .read(settingsProvider.notifier)
-                                  .setLifelikeFirstSeconds(v),
+                              onChanged: (v) async {
+                                await ref
+                                    .read(settingsProvider.notifier)
+                                    .setLifelikeFirstSeconds(v);
+                                await ref
+                                    .read(playbackProvider.notifier)
+                                    .applyEqualizerNow();
+                              },
                             ),
                           ],
                         ),
@@ -246,9 +251,17 @@ class AudioQualitySheet extends ConsumerWidget {
                     final option = SpatialAudioOption.all[idx];
                     final selected = settings.spatialMode == option.id;
                     return GestureDetector(
-                      onTap: () => ref
-                          .read(settingsProvider.notifier)
-                          .setSpatialMode(option.id),
+                      onTap: () async {
+                        await ref
+                            .read(settingsProvider.notifier)
+                            .setSpatialMode(option.id);
+                        ref
+                            .read(playbackProvider.notifier)
+                            .setSpatialActive(option.id != 'stereo');
+                        await ref
+                            .read(playbackProvider.notifier)
+                            .applyEqualizerNow();
+                      },
                       child: AnimatedContainer(
                         duration: ExpressiveMotion.quick,
                         curve: ExpressiveMotion.spatial,

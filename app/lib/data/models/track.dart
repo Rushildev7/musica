@@ -433,22 +433,66 @@ class SpatialAudioOption {
   final String id;
   final String label;
   final String shortTag;
+  /// 5-band acoustic DSP gain offsets (dB) applied via AndroidEqualizer so each
+  /// Spatial/Sound mode produces a genuinely distinct sonic signature.
+  final List<double> dspGainsDb;
 
   const SpatialAudioOption({
     required this.id,
     required this.label,
     required this.shortTag,
+    required this.dspGainsDb,
   });
 
   static const List<SpatialAudioOption> all = [
-    SpatialAudioOption(id: 'stereo', label: 'Stereo', shortTag: 'Stereo'),
-    SpatialAudioOption(id: 'dolby_atmos', label: 'Dolby Atmos', shortTag: 'Dolby Atmos'),
-    SpatialAudioOption(id: 'dolby_resonance', label: 'Dolby Resonance', shortTag: 'Resonance'),
-    SpatialAudioOption(id: 'dirac_live', label: 'DIRAC LIVE', shortTag: 'DIRAC LIVE'),
-    SpatialAudioOption(id: 'dts_x', label: 'dts:X', shortTag: 'dts:X'),
-    SpatialAudioOption(id: 'meridian', label: 'MERIDIAN', shortTag: 'Meridian'),
-    SpatialAudioOption(id: 'thx', label: 'THX', shortTag: 'THX'),
-    SpatialAudioOption(id: 'hrtf', label: 'HRTF', shortTag: 'HRTF'),
+    SpatialAudioOption(
+      id: 'stereo',
+      label: 'Stereo',
+      shortTag: 'Stereo',
+      dspGainsDb: [0, 0, 0, 0, 0],
+    ),
+    SpatialAudioOption(
+      id: 'dolby_atmos',
+      label: 'Dolby Atmos',
+      shortTag: 'Dolby Atmos',
+      dspGainsDb: [4.0, 1.5, -1.0, 2.5, 4.5],
+    ),
+    SpatialAudioOption(
+      id: 'dolby_resonance',
+      label: 'Dolby Resonance',
+      shortTag: 'Resonance',
+      dspGainsDb: [5.0, 3.0, 1.0, 0.5, 2.0],
+    ),
+    SpatialAudioOption(
+      id: 'dirac_live',
+      label: 'DIRAC LIVE',
+      shortTag: 'DIRAC LIVE',
+      dspGainsDb: [1.0, 0.0, 1.5, 2.0, 1.5],
+    ),
+    SpatialAudioOption(
+      id: 'dts_x',
+      label: 'dts:X',
+      shortTag: 'dts:X',
+      dspGainsDb: [5.5, 2.0, -0.5, 3.0, 5.0],
+    ),
+    SpatialAudioOption(
+      id: 'meridian',
+      label: 'MERIDIAN',
+      shortTag: 'Meridian',
+      dspGainsDb: [1.5, 1.0, 2.5, 2.5, 2.0],
+    ),
+    SpatialAudioOption(
+      id: 'thx',
+      label: 'THX',
+      shortTag: 'THX',
+      dspGainsDb: [6.0, 2.5, 0.0, 1.5, 2.5],
+    ),
+    SpatialAudioOption(
+      id: 'hrtf',
+      label: 'HRTF',
+      shortTag: 'HRTF',
+      dspGainsDb: [2.0, 0.5, 2.0, 4.0, 3.5],
+    ),
   ];
 
   static SpatialAudioOption byId(String id) =>

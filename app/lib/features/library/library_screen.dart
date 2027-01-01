@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/glass_surface.dart';
 import '../../state/providers.dart';
+import '../artist/artist_detail_screen.dart';
 import '../replay/replay_screen.dart';
 import '../settings/ytmusic_login_sheet.dart';
 import 'playlist_detail_screen.dart';
@@ -529,9 +530,24 @@ class LibraryScreen extends ConsumerWidget {
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: () {
+                      final playlists = ref.read(libraryProvider).playlists;
+                      if (playlists.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Create a playlist first to share it'),
+                          ),
+                        );
+                        return;
+                      }
+                      final lines = playlists.first.tracks
+                          .map((t) => '${t.title}, ${t.primaryArtistName}')
+                          .join('\n');
+                      Clipboard.setData(ClipboardData(text: lines));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Share playlist links coming soon'),
+                        SnackBar(
+                          content: Text(
+                            'Copied "${playlists.first.name}" invite list — paste in Import CSV / YT',
+                          ),
                         ),
                       );
                     },
@@ -661,6 +677,19 @@ class LibraryScreen extends ConsumerWidget {
                 (a) => ListTile(
                   leading: const CircleAvatar(child: Icon(Icons.person_rounded)),
                   title: Text(a.name),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ArtistDetailScreen(
+                          artistId: a.id,
+                          artistName: a.name,
+                          initialThumbnailUrl: a.thumbnailUrl,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
           ],

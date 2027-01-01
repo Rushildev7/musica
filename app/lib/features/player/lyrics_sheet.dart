@@ -85,6 +85,8 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
   @override
   Widget build(BuildContext context) {
     final lyricsAsync = ref.watch(lyricsProvider(widget.videoId));
+    final lyricsMode =
+        ref.watch(settingsProvider.select((s) => s.lyricsProvider));
     final positionMs = ref.watch(
       playbackProvider.select((s) => s.position.inMilliseconds),
     );
@@ -176,8 +178,10 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                   );
                 }
 
+                final isSyncedActive =
+                    data.isSynced && lyricsMode != 'plain';
                 int activeIndex = -1;
-                if (data.isSynced) {
+                if (isSyncedActive) {
                   for (var i = 0; i < data.lines.length; i++) {
                     final t = data.lines[i].timeMs;
                     if (t != null && t <= positionMs) {
@@ -191,7 +195,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                   itemCount: data.lines.length,
                   itemBuilder: (context, idx) {
                     final line = data.lines[idx];
-                    final isActive = data.isSynced && idx == activeIndex;
+                    final isActive = isSyncedActive && idx == activeIndex;
                     final translation =
                         _showTranslation && idx < _translatedLines.length
                             ? _translatedLines[idx]
@@ -202,7 +206,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
 
                     return InkWell(
                       borderRadius: BorderRadius.circular(14),
-                      onTap: line.timeMs != null
+                      onTap: isSyncedActive && line.timeMs != null
                           ? () => ref
                               .read(playbackProvider.notifier)
                               .seek(Duration(milliseconds: line.timeMs!))
@@ -225,7 +229,7 @@ class _LyricsSheetState extends ConsumerState<LyricsSheet> {
                                 color: isActive
                                     ? Colors.white
                                     : Colors.white.withValues(
-                                        alpha: data.isSynced ? 0.42 : 0.88,
+                                        alpha: isSyncedActive ? 0.42 : 0.88,
                                       ),
                                 height: 1.32,
                               ),

@@ -7,6 +7,7 @@ import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/animated_mesh_backdrop.dart';
 import '../../data/models/track.dart';
 import '../../state/providers.dart';
+import '../album/album_detail_screen.dart';
 import '../player/track_menu_sheet.dart';
 
 /// Full-featured Artist Detail Page:
@@ -260,51 +261,64 @@ class _ArtistDetailScreenState extends ConsumerState<ArtistDetailScreen> {
                         separatorBuilder: (_, __) => const SizedBox(width: 12),
                         itemBuilder: (context, idx) {
                           final a = albums[idx];
-                          return SizedBox(
-                            width: 138,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(
-                                    ExpressiveRadii.md,
-                                  ),
-                                  child: AspectRatio(
-                                    aspectRatio: 1,
-                                    child: a.thumbnailUrl != null
-                                        ? CachedNetworkImage(
-                                            imageUrl: a.thumbnailUrl!,
-                                            fit: BoxFit.cover,
-                                            memCacheWidth: 320,
-                                          )
-                                        : Container(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.1),
-                                            child:
-                                                const Icon(Icons.album_rounded),
-                                          ),
-                                  ),
+                          return GestureDetector(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => AlbumDetailScreen(
+                                  albumId: a.id,
+                                  albumTitle: a.title,
+                                  initialArtist: name,
+                                  initialThumbnailUrl: a.thumbnailUrl,
                                 ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  a.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                if (a.year != null)
-                                  Text(
-                                    a.year!,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color:
-                                          Colors.white.withValues(alpha: 0.6),
+                              ),
+                            ),
+                            child: SizedBox(
+                              width: 138,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                      ExpressiveRadii.md,
+                                    ),
+                                    child: AspectRatio(
+                                      aspectRatio: 1,
+                                      child: a.thumbnailUrl != null
+                                          ? CachedNetworkImage(
+                                              imageUrl: a.thumbnailUrl!,
+                                              fit: BoxFit.cover,
+                                              memCacheWidth: 320,
+                                            )
+                                          : Container(
+                                              color: Colors.white
+                                                  .withValues(alpha: 0.1),
+                                              child: const Icon(
+                                                Icons.album_rounded,
+                                              ),
+                                            ),
                                     ),
                                   ),
-                              ],
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    a.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  if (a.year != null)
+                                    Text(
+                                      a.year!,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color:
+                                            Colors.white.withValues(alpha: 0.6),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           );
                         },

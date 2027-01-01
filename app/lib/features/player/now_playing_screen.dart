@@ -49,6 +49,10 @@ class NowPlayingScreen extends ConsumerWidget {
     final volume = ref.watch(playbackProvider.select((s) => s.volume));
     final spatialActive =
         ref.watch(playbackProvider.select((s) => s.spatialActive));
+    final activeBitrate =
+        ref.watch(playbackProvider.select((s) => s.activeBitrateKbps));
+    final activeCodec =
+        ref.watch(playbackProvider.select((s) => s.activeCodecLabel));
     final settings = ref.watch(settingsProvider);
     final artworkColors = ref
         .watch(artworkColorsProvider)
@@ -258,9 +262,10 @@ class NowPlayingScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    // Leaf-isolated Seek Bar & timestamps (smooth 120Hz!)
+                    // Leaf-isolated Seek Bar & real stream metadata
                     _SeekBarSection(
-                      bitrateKbps: settings.displayBitrateKbps,
+                      bitrateKbps: activeBitrate ?? settings.displayBitrateKbps,
+                      codecLabel: activeCodec,
                       spatialLabel: spatialOption.shortTag,
                       showBadge: settings.audioQuality == 'adaptive' ||
                           settings.lifelikeFirstSeconds,
@@ -373,18 +378,28 @@ class NowPlayingScreen extends ConsumerWidget {
                               _SegmentIcon(
                                 icon: Icons.smartphone_rounded,
                                 selected: !spatialActive,
-                                onTap: () => ref
-                                    .read(playbackProvider.notifier)
-                                    .setSpatialActive(false),
+                                onTap: () async {
+                                  ref
+                                      .read(playbackProvider.notifier)
+                                      .setSpatialActive(false);
+                                  await ref
+                                      .read(playbackProvider.notifier)
+                                      .applyEqualizerNow();
+                                },
                               ),
                               _SegmentIcon(
                                 icon: Icons.waves_rounded,
                                 selected: spatialActive,
-                                onTap: () {
+                                onTap: () async {
                                   ref
                                       .read(playbackProvider.notifier)
                                       .setSpatialActive(true);
-                                  AudioQualitySheet.show(context);
+                                  await ref
+                                      .read(playbackProvider.notifier)
+                                      .applyEqualizerNow();
+                                  if (context.mounted) {
+                                    AudioQualitySheet.show(context);
+                                  }
                                 },
                               ),
                             ],
@@ -410,11 +425,13 @@ class NowPlayingScreen extends ConsumerWidget {
 
 class _SeekBarSection extends ConsumerWidget {
   final int bitrateKbps;
+  final String? codecLabel;
   final String spatialLabel;
   final bool showBadge;
 
   const _SeekBarSection({
     required this.bitrateKbps,
+    this.codecLabel,
     required this.spatialLabel,
     required this.showBadge,
   });
@@ -467,9 +484,11 @@ class _SeekBarSection extends ConsumerWidget {
                 child: GestureDetector(
                   onTap: () => AudioQualitySheet.show(context),
                   child: Text(
-                    showBadge
-                        ? '✦ Lifelike Audio · $bitrateKbps kbps • $spatialLabel'
-                        : '$bitrateKbps kbps • $spatialLabel',
+                    codecLabel == 'Offline'
+                        ? '⬇ Offline • $spatialLabel'
+                        : showBadge
+                            ? '✦ Lifelike · $bitrateKbps kbps${codecLabel != null ? ' $codecLabel' : ''} • $spatialLabel'
+                            : '$bitrateKbps kbps${codecLabel != null ? ' $codecLabel' : ''} • $spatialLabel',
                     textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

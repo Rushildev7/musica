@@ -295,13 +295,25 @@ class LibraryNotifier extends StateNotifier<LibraryState> {
     await _storage.saveLiked(updatedLiked);
   }
 
-  Future<void> toggleDownload(Track track) async {
+  Future<bool> toggleDownload(Track track, {String? fallbackUrl}) async {
     final exists = state.isDownloaded(track.videoId);
-    final updated = exists
-        ? state.downloaded.where((t) => t.videoId != track.videoId).toList()
-        : [track, ...state.downloaded];
+    if (exists) {
+      await DirectStreamResolver.deleteDownloadedFile(track.videoId);
+      final updated =
+          state.downloaded.where((t) => t.videoId != track.videoId).toList();
+      state = state.copyWith(downloaded: updated);
+      await _storage.saveDownloaded(updated);
+      return false;
+    }
+    final localPath = await DirectStreamResolver.downloadTrackAudio(
+      track.videoId,
+      fallbackUrl: fallbackUrl,
+    );
+    if (localPath == null) return false;
+    final updated = [track, ...state.downloaded];
     state = state.copyWith(downloaded: updated);
     await _storage.saveDownloaded(updated);
+    return true;
   }
 
   Future<void> toggleLikeAlbum(SavedAlbum album) async {
@@ -541,6 +553,9 @@ class PlaybackStateModel {
   final bool spatialActive;
   final DateTime? sleepTimerEnd;
   final bool sleepAfterTrack;
+  final int? activeBitrateKbps;
+  final String? activeCodecLabel;
+  final bool playingOffline;
   final String? errorMessage;
 
   const PlaybackStateModel({
@@ -560,6 +575,9 @@ class PlaybackStateModel {
     this.spatialActive = true,
     this.sleepTimerEnd,
     this.sleepAfterTrack = false,
+    this.activeBitrateKbps,
+    this.activeCodecLabel,
+    this.playingOffline = false,
     this.errorMessage,
   });
 
@@ -587,6 +605,9 @@ class PlaybackStateModel {
     DateTime? sleepTimerEnd,
     bool clearSleepTimer = false,
     bool? sleepAfterTrack,
+    int? activeBitrateKbps,
+    String? activeCodecLabel,
+    bool? playingOffline,
     String? errorMessage,
     bool clearError = false,
   }) =>
@@ -608,6 +629,9 @@ class PlaybackStateModel {
         sleepTimerEnd:
             clearSleepTimer ? null : (sleepTimerEnd ?? this.sleepTimerEnd),
         sleepAfterTrack: sleepAfterTrack ?? this.sleepAfterTrack,
+        activeBitrateKbps: activeBitrateKbps ?? this.activeBitrateKbps,
+        activeCodecLabel: activeCodecLabel ?? this.activeCodecLabel,
+        playingOffline: playingOffline ?? this.playingOffline,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       );
 }
@@ -678,26 +702,50 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     final settings = _ref.read(settingsProvider);
     final quality = settings.audioQuality;
 
-    // 1. Resolve directly on the user's phone IP first (fast, avoids cloud bot-blocks!)
-    String? playableUrl = await DirectStreamResolver.resolveAudioUrl(
-      track.videoId,
-      quality: quality,
+    // 1. Check real offline downloaded audio file first!
+    final offlinePath =
+        await DirectStreamResolver.localFilePathIfExists(track.videoId);
+    String playableUrl;
+    bool isLocal = false;
+    int? bitrateKbps;
+    String? codecLabel;
+
+    if (offlinePath != null) {
+      playableUrl = offlinePath;
+      isLocal = true;
+      codecLabel = 'Offline';
+    } else {
+      // 2. Resolve directly on phone IP first (fast, avoids cloud bot-blocks!)
+      final direct = await DirectStreamResolver.resolveAudioStream(
+        track.videoId,
+        quality: quality,
+      );
+      if (direct != null) {
+        playableUrl = direct.url;
+        bitrateKbps = direct.bitrateKbps;
+        codecLabel = direct.codecLabel;
+      } else {
+        // 3. Fallback to backend proxy
+        playableUrl = api.audioProxyUrl(track.videoId, quality: quality);
+        codecLabel = 'Proxy';
+      }
+    }
+
+    state = state.copyWith(
+      activeBitrateKbps: bitrateKbps ?? settings.displayBitrateKbps,
+      activeCodecLabel: codecLabel,
+      playingOffline: isLocal,
     );
-    // 2. Fallback to backend proxy if direct fails
-    playableUrl ??= api.audioProxyUrl(track.videoId, quality: quality);
 
     try {
-      await _handler.applyEqualizer(
-        enabled: settings.eqEnabled,
-        gainsDb: settings.eqBands,
-      );
+      await applyEqualizerNow();
       final targetVol = state.volume;
       if (settings.crossfadeSeconds > 0) {
         await _handler.setVolume(0.05);
       }
-      await _handler.playUrl(track: track, url: playableUrl).timeout(
-        const Duration(seconds: 18),
-      );
+      await _handler
+          .playUrl(track: track, url: playableUrl, isLocalFile: isLocal)
+          .timeout(const Duration(seconds: 18));
       await _handler.setSpeed(state.speed);
       await _handler.setPitch(state.pitch);
       if (settings.crossfadeSeconds > 0) {
@@ -744,12 +792,6 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
   }
 
   Future<void> seek(Duration position) => _handler.seek(position);
-
-  Future<void> jumpToBestPart() async {
-    final total = state.duration.inSeconds;
-    final target = total > 60 ? 30 : (total > 20 ? (total * 0.25).round() : 0);
-    await seek(Duration(seconds: target));
-  }
 
   Future<void> setVolume(double v) async {
     final clamped = v.clamp(0.0, 1.0);
@@ -819,9 +861,23 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     }
   }
 
+  /// Combines user 5-band EQ + active Spatial Audio DSP profile + Lifelike Audio air boost.
   Future<void> applyEqualizerNow() async {
     final s = _ref.read(settingsProvider);
-    await _handler.applyEqualizer(enabled: s.eqEnabled, gainsDb: s.eqBands);
+    final spatial = SpatialAudioOption.byId(s.spatialMode);
+    final useSpatial = state.spatialActive && s.spatialMode != 'stereo';
+    final shouldEnable = s.eqEnabled || useSpatial || s.lifelikeFirstSeconds;
+    final combined = List<double>.generate(5, (i) {
+      var gain = s.eqEnabled && i < s.eqBands.length ? s.eqBands[i] : 0.0;
+      if (useSpatial && i < spatial.dspGainsDb.length) {
+        gain += spatial.dspGainsDb[i];
+      }
+      if (s.lifelikeFirstSeconds && (i == 3 || i == 4)) {
+        gain += 1.0;
+      }
+      return gain.clamp(-10.0, 10.0);
+    });
+    await _handler.applyEqualizer(enabled: shouldEnable, gainsDb: combined);
   }
 
   Future<void> skipNext() async {

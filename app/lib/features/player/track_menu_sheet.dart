@@ -7,6 +7,8 @@ import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/glass_surface.dart';
 import '../../data/models/track.dart';
 import '../../state/providers.dart';
+import '../album/album_detail_screen.dart';
+import '../artist/artist_detail_screen.dart';
 import 'audio_quality_sheet.dart';
 import 'song_detail_sheets.dart';
 
@@ -202,16 +204,33 @@ class TrackMenuSheet extends ConsumerWidget {
             icon: isDownloaded
                 ? Icons.download_done_rounded
                 : Icons.download_for_offline_outlined,
-            title: isDownloaded ? 'Downloaded' : 'Download',
-            onTap: () {
-              ref.read(libraryProvider.notifier).toggleDownload(track);
+            title: isDownloaded ? 'Downloaded (Offline)' : 'Download for offline',
+            onTap: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              final fallback = ref
+                  .read(apiClientProvider)
+                  .audioProxyUrl(track.videoId);
               Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
+              messenger.showSnackBar(
                 SnackBar(
                   content: Text(
                     isDownloaded
-                        ? 'Removed from Downloaded'
-                        : 'Saved "${track.title}" to Downloaded',
+                        ? 'Removing offline file…'
+                        : 'Downloading "${track.title}"…',
+                  ),
+                ),
+              );
+              final saved = await ref
+                  .read(libraryProvider.notifier)
+                  .toggleDownload(track, fallbackUrl: fallback);
+              messenger.showSnackBar(
+                SnackBar(
+                  content: Text(
+                    isDownloaded
+                        ? 'Removed offline file'
+                        : saved
+                            ? 'Saved "${track.title}" for offline playback'
+                            : 'Download failed — check connection',
                   ),
                 ),
               );
@@ -223,17 +242,56 @@ class TrackMenuSheet extends ConsumerWidget {
             title: 'Go to album',
             subtitle: track.album?.name,
             onTap: () {
+              final albumId = track.album?.id;
+              final albumTitle = track.album?.name ?? track.title;
               Navigator.pop(context);
-              AlbumInfoSheet.show(context, track);
+              if (albumId != null && albumId.isNotEmpty) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => AlbumDetailScreen(
+                      albumId: albumId,
+                      albumTitle: albumTitle,
+                      initialArtist: track.artistDisplay,
+                      initialThumbnailUrl: track.thumbnailUrl,
+                    ),
+                  ),
+                );
+              } else {
+                AlbumInfoSheet.show(context, track);
+              }
             },
           ),
           _MenuRow(
             icon: Icons.groups_outlined,
             title: 'Go to artist',
             subtitle: track.artistDisplay,
-            onTap: () {
-              Navigator.pop(context);
-              ArtistInfoSheet.show(context, track);
+            onTap: () async {
+              final nav = Navigator.of(context);
+              final api = ref.read(apiClientProvider);
+              final artistRef = track.artists.isNotEmpty ? track.artists.first : null;
+              final artistName = track.primaryArtistName;
+              nav.pop();
+
+              String? artistId = artistRef?.id;
+              String? thumb = track.thumbnailUrl;
+              if (artistId == null || artistId.isEmpty) {
+                final found = await api.searchArtists(artistName, limit: 1);
+                if (found.isNotEmpty) {
+                  artistId = found.first.id;
+                  thumb = found.first.thumbnailUrl ?? thumb;
+                }
+              }
+              if (artistId != null && artistId.isNotEmpty) {
+                nav.push(
+                  MaterialPageRoute(
+                    builder: (_) => ArtistDetailScreen(
+                      artistId: artistId!,
+                      artistName: artistName,
+                      initialThumbnailUrl: thumb,
+                    ),
+                  ),
+                );
+              }
             },
           ),
           _MenuRow(
@@ -252,15 +310,6 @@ class TrackMenuSheet extends ConsumerWidget {
             onTap: () {
               Navigator.pop(context);
               SleepTimerSheet.show(context);
-            },
-          ),
-          _MenuRow(
-            icon: Icons.local_fire_department_outlined,
-            title: 'Jump to the best part',
-            trailingText: '0:30',
-            onTap: () {
-              ref.read(playbackProvider.notifier).jumpToBestPart();
-              Navigator.pop(context);
             },
           ),
           _MenuRow(
