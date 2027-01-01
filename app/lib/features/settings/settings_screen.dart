@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/expressive_shapes.dart';
 import '../../core/widgets/glass_surface.dart';
+import '../../data/services/audio_disk_cache.dart';
 import '../../state/providers.dart';
 import '../player/equalizer_sheet.dart';
 import 'ytmusic_login_sheet.dart';
@@ -19,6 +20,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _urlController;
   String? _statusMessage;
   bool _testing = false;
+  int _cacheBytes = 0;
 
   @override
   void initState() {
@@ -26,6 +28,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _urlController = TextEditingController(
       text: ref.read(settingsProvider).backendUrl,
     );
+    _refreshCacheSize();
+  }
+
+  Future<void> _refreshCacheSize() async {
+    final bytes = await AudioDiskCache.totalBytes();
+    if (!mounted) return;
+    setState(() => _cacheBytes = bytes);
   }
 
   @override
@@ -201,6 +210,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 16),
           GlassSurface(
+            useBlur: false,
+            opacity: 0.48,
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.storage_rounded, size: 20, color: Color(0xFF64D2FF)),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Audio Cache (LRU)',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${(_cacheBytes / (1024 * 1024)).toStringAsFixed(1)} MB / ${settings.cacheBudgetMb} MB',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.white.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final mb in const [256, 512, 1024, 2048])
+                      ExpressivePillChip(
+                        label: mb >= 1024 ? '${mb ~/ 1024} GB' : '$mb MB',
+                        selected: settings.cacheBudgetMb == mb,
+                        onTap: () => ref
+                            .read(settingsProvider.notifier)
+                            .setCacheBudgetMb(mb),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    await AudioDiskCache.clearCache();
+                    await _refreshCacheSize();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Audio cache cleared')),
+                    );
+                  },
+                  icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                  label: const Text('Clear cached audio'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          const _PlaybackDiagnosticsCard(),
+          const SizedBox(height: 16),
+          GlassSurface(
             blurSigma: 24 * blurIntensity,
             opacity: 0.48,
             padding: const EdgeInsets.all(18),
@@ -227,6 +295,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ref.read(settingsProvider.notifier).setBlurIntensity(v),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlaybackDiagnosticsCard extends ConsumerWidget {
+  const _PlaybackDiagnosticsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playback = ref.watch(playbackProvider);
+    return GlassSurface(
+      useBlur: false,
+      opacity: 0.48,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.monitor_heart_rounded, size: 20, color: Color(0xFF64D2FF)),
+              const SizedBox(width: 8),
+              Text(
+                'Playback Diagnostics',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Source client: ${playback.activeClientName ?? 'Idle'}\n'
+            'Stream: ${playback.activeBitrateKbps ?? '-'} kbps ${playback.activeCodecLabel ?? ''}\n'
+            'Queue length: ${playback.queue.length}\n'
+            'Last error: ${playback.errorMessage ?? 'None'}',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.5,
+              color: Colors.white.withValues(alpha: 0.72),
             ),
           ),
         ],

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -10,6 +11,7 @@ class ResolvedStream {
   final String url;
   final int bitrateKbps;
   final String codecLabel;
+  final String clientName;
   final Map<String, String> headers;
   final int? contentLength;
 
@@ -17,6 +19,7 @@ class ResolvedStream {
     required this.url,
     required this.bitrateKbps,
     required this.codecLabel,
+    required this.clientName,
     this.headers = const {},
     this.contentLength,
   });
@@ -34,18 +37,20 @@ class _ClientConfig {
   });
 }
 
-/// Ultra-fast direct client-side YouTube Music audio resolver with remote
-/// `/api/config` future-proofing from Render:
-/// 1. Pulls latest InnerTube client versions & chunk size from Render `/api/config`
-///    (so bumping a deprecated client never requires rebuilding the APK).
-/// 2. Tries IOS → ANDROID InnerTube clients directly from the phone's IP.
-/// 3. Falls back to public Piped instances if needed.
-/// Also manages real offline `.m4a` audio downloads in app storage.
+/// BitChord-inspired direct YouTube Music audio resolver:
+/// - `IOS (20.10.4)` & `ANDROID (20.10.38)` InnerTube clients (verified to return
+///   direct plaintext `url` fields without requiring signatureCipher JS deciphering)
+/// - Remote override via Render `GET /api/config`
+/// - Client refusal retirement (`onPlaybackRefused`) when a client returns 403
+/// - Direct `clen` query parameter extraction (zero extra probe round-trip)
+/// - Per-client `rangeBytesFor(url)` caps (1 MB standard, 512 KB narrow)
+/// - Keyed by `videoId` (never by expiring URL)
 class DirectStreamResolver {
   DirectStreamResolver._();
 
   static final http.Client _sharedClient = http.Client();
   static final Map<String, ({ResolvedStream stream, DateTime expiresAt})> _cache = {};
+  static final Map<String, DateTime> _retiredClients = {};
   static DateTime? _configLoadedAt;
 
   static List<_ClientConfig> _innertubeClients = const [
@@ -59,7 +64,7 @@ class DirectStreamResolver {
       name: 'ANDROID',
       version: '20.10.38',
       userAgent:
-          'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+          'com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US; Pixel 8) gzip',
     ),
   ];
 
@@ -69,8 +74,54 @@ class DirectStreamResolver {
     'https://pipedapi.tokhmi.xyz',
   ];
 
+  /// Mirror of BitChord's `SmartBufferProtocol.contentLengthFromQuery`.
+  static int? contentLengthFromQuery(String url) {
+    final uri = Uri.tryParse(url);
+    final clen = uri?.queryParameters['clen'];
+    if (clen == null) return null;
+    final parsed = int.tryParse(clen);
+    return (parsed != null && parsed > 0) ? parsed : null;
+  }
+
+  /// Mirror of BitChord's `PlayerClient.rangeBytesFor(url)`.
+  static int rangeBytesFor(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.host.endsWith('googlevideo.com')) {
+      return LocalAudioProxy.chunkSizeBytes;
+    }
+    final client = uri.queryParameters['c']?.toUpperCase() ?? '';
+    if (client == 'ANDROID_VR' || client.startsWith('TVHTML5_SIMPLY')) {
+      return 512 * 1024;
+    }
+    return 1024 * 1024;
+  }
+
+  /// Retires a client temporarily after a 403 refusal so the next resolve
+  /// immediately rotates to a healthier client (BitChord `onPlaybackRefused`).
+  static void onPlaybackRefused(String url, int statusCode) {
+    if (statusCode != 403 && statusCode != 410) return;
+    final uri = Uri.tryParse(url);
+    final client = uri?.queryParameters['c']?.toUpperCase();
+    if (client != null && client.isNotEmpty) {
+      _retiredClients[client] = DateTime.now().add(const Duration(minutes: 5));
+    }
+  }
+
+  static void invalidateVideo(String videoId) {
+    _cache.removeWhere((k, _) => k.startsWith('$videoId|'));
+  }
+
+  static bool _isRetired(String clientName) {
+    final until = _retiredClients[clientName.toUpperCase()];
+    if (until == null) return false;
+    if (DateTime.now().isAfter(until)) {
+      _retiredClients.remove(clientName.toUpperCase());
+      return false;
+    }
+    return true;
+  }
+
   /// Fetches remote InnerTube client versions & proxy chunk size from `/api/config`.
-  /// Non-blocking and cached for 6 hours; silently falls back to defaults offline.
   static Future<void> refreshRemoteConfig(String backendBaseUrl) async {
     if (_configLoadedAt != null &&
         DateTime.now().difference(_configLoadedAt!).inHours < 6) {
@@ -86,7 +137,8 @@ class DirectStreamResolver {
 
       final chunkBytes = data['chunk_size_bytes'];
       if (chunkBytes is int && chunkBytes >= 256 * 1024) {
-        LocalAudioProxy.chunkSizeBytes = chunkBytes.clamp(256 * 1024, 1024 * 1024);
+        LocalAudioProxy.chunkSizeBytes =
+            chunkBytes.clamp(256 * 1024, 1024 * 1024);
       }
 
       final rawClients = data['innertube_clients'];
@@ -122,22 +174,29 @@ class DirectStreamResolver {
       }
 
       _configLoadedAt = DateTime.now();
-    } catch (_) {
-      // Keep built-in defaults silently
-    }
+    } catch (_) {}
   }
 
   static Future<ResolvedStream?> resolveAudioStream(
     String videoId, {
     String quality = 'adaptive',
+    bool forceRefresh = false,
   }) async {
     final cacheKey = '$videoId|$quality';
-    final cached = _cache[cacheKey];
-    if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
-      return cached.stream;
+    if (!forceRefresh) {
+      final cached = _cache[cacheKey];
+      if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
+        return cached.stream;
+      }
     }
 
-    for (final client in _innertubeClients) {
+    // Try healthy clients first, then retired ones as last resort
+    final ordered = [
+      ..._innertubeClients.where((c) => !_isRetired(c.name)),
+      ..._innertubeClients.where((c) => _isRetired(c.name)),
+    ];
+
+    for (final client in ordered) {
       final resolved = await _tryInnerTubeClient(videoId, quality, client);
       if (resolved != null) {
         _cache[cacheKey] = (
@@ -228,14 +287,16 @@ class DirectStreamResolver {
       final bps = ((chosen['bitrate'] as num?) ?? 128000).toDouble();
       final kbps = (bps / 1000).round().clamp(32, 512);
       final clenRaw = chosen['contentLength'];
-      final contentLength = clenRaw is int
-          ? clenRaw
-          : int.tryParse(clenRaw?.toString() ?? '');
+      final contentLength = (clenRaw is int
+              ? clenRaw
+              : int.tryParse(clenRaw?.toString() ?? '')) ??
+          contentLengthFromQuery(url);
 
       return ResolvedStream(
         url: url,
         bitrateKbps: kbps,
         codecLabel: mime.contains('mp4') ? 'AAC' : 'Opus',
+        clientName: client.name,
         headers: {'User-Agent': client.userAgent},
         contentLength: contentLength,
       );
@@ -284,6 +345,8 @@ class DirectStreamResolver {
           codecLabel: (chosen['mimeType']?.toString() ?? '').contains('mp4')
               ? 'AAC'
               : 'Opus',
+          clientName: 'PIPED',
+          contentLength: contentLengthFromQuery(url),
         );
       } catch (_) {
         continue;
@@ -319,6 +382,32 @@ class DirectStreamResolver {
       final stream = await resolveAudioStream(videoId, quality: quality);
       final targetUrl = stream?.url ?? fallbackUrl;
       if (targetUrl == null) return null;
+
+      final total = stream?.contentLength ?? contentLengthFromQuery(targetUrl);
+      if (total != null && total > 0) {
+        final sink = BytesBuilder(copy: false);
+        const chunk = 512 * 1024;
+        var offset = 0;
+        while (offset < total) {
+          final end = (offset + chunk - 1 < total) ? offset + chunk - 1 : total - 1;
+          final r = await _sharedClient
+              .get(
+                Uri.parse(targetUrl),
+                headers: {
+                  ...?stream?.headers,
+                  'Range': 'bytes=$offset-$end',
+                },
+              )
+              .timeout(const Duration(seconds: 20));
+          if (r.statusCode != 200 && r.statusCode != 206) return null;
+          sink.add(r.bodyBytes);
+          offset = end + 1;
+        }
+        final dir = await _downloadsDir();
+        final file = File('${dir.path}/$videoId.m4a');
+        await file.writeAsBytes(sink.takeBytes(), flush: true);
+        return file.path;
+      }
 
       final resp = await _sharedClient
           .get(Uri.parse(targetUrl), headers: stream?.headers)

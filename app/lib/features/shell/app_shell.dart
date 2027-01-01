@@ -70,9 +70,34 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: AnimatedMeshBackdrop(
         colors: artworkColors,
         blurIntensity: blurIntensity,
-        child: IndexedStack(
-          index: _index,
-          children: _screens,
+        child: Stack(
+          children: [
+            IndexedStack(
+              index: _index,
+              children: _screens,
+            ),
+            // BitChord-inspired soft bottom fade scrim behind the floating dock
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 120,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x0009090E),
+                        Color(0xAA09090E),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
       bottomNavigationBar: SafeArea(

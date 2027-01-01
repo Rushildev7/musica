@@ -10,6 +10,8 @@ import '../models/track.dart';
 class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
   late final AndroidEqualizer? androidEqualizer;
   late final AudioPlayer player;
+  Future<void> Function()? onSkipToNext;
+  Future<void> Function()? onSkipToPrevious;
 
   MusicaAudioHandler() {
     const loadConfig = AudioLoadConfiguration(
@@ -140,6 +142,16 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) => player.seek(position);
+
+  @override
+  Future<void> skipToNext() async {
+    await onSkipToNext?.call();
+  }
+
+  @override
+  Future<void> skipToPrevious() async {
+    await onSkipToPrevious?.call();
+  }
 
   @override
   Future<void> stop() => player.stop();

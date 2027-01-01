@@ -9,6 +9,7 @@ import '../core/theme/artwork_palette.dart';
 import '../data/models/track.dart';
 import '../data/repositories/local_library.dart';
 import '../data/services/api_client.dart';
+import '../data/services/audio_disk_cache.dart';
 import '../data/services/audio_handler.dart';
 import '../data/services/direct_stream_resolver.dart';
 import '../data/services/local_audio_proxy.dart';
@@ -39,6 +40,7 @@ class AppSettings {
   final String eqPreset;
   final List<double> eqBands;
   final String ytMusicCookie;
+  final int cacheBudgetMb;
 
   bool get isYtMusicLoggedIn => ytMusicCookie.trim().isNotEmpty;
 
@@ -54,6 +56,7 @@ class AppSettings {
     this.eqPreset = 'Flat',
     this.eqBands = const [0, 0, 0, 0, 0],
     this.ytMusicCookie = '',
+    this.cacheBudgetMb = 512,
   });
 
   static const Map<String, List<double>> eqPresets = {
@@ -85,6 +88,7 @@ class AppSettings {
     String? eqPreset,
     List<double>? eqBands,
     String? ytMusicCookie,
+    int? cacheBudgetMb,
   }) =>
       AppSettings(
         backendUrl: backendUrl ?? this.backendUrl,
@@ -98,6 +102,7 @@ class AppSettings {
         eqPreset: eqPreset ?? this.eqPreset,
         eqBands: eqBands ?? this.eqBands,
         ytMusicCookie: ytMusicCookie ?? this.ytMusicCookie,
+        cacheBudgetMb: cacheBudgetMb ?? this.cacheBudgetMb,
       );
 }
 
@@ -118,8 +123,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
             eqPreset: _storage.loadEqPreset(),
             eqBands: _storage.loadEqBands(),
             ytMusicCookie: _storage.loadYtMusicCookie(),
+            cacheBudgetMb: _storage.loadCacheBudgetMb(),
           ),
-        );
+        ) {
+    AudioDiskCache.maxBytes = state.cacheBudgetMb * 1024 * 1024;
+  }
 
   Future<void> setBackendUrl(String url) async {
     final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
@@ -183,6 +191,13 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final cleaned = cookie.trim();
     await _storage.saveYtMusicCookie(cleaned);
     state = state.copyWith(ytMusicCookie: cleaned);
+  }
+
+  Future<void> setCacheBudgetMb(int mb) async {
+    final clamped = mb.clamp(128, 4096);
+    await _storage.saveCacheBudgetMb(clamped);
+    AudioDiskCache.maxBytes = clamped * 1024 * 1024;
+    state = state.copyWith(cacheBudgetMb: clamped);
   }
 }
 
@@ -556,6 +571,7 @@ class PlaybackStateModel {
   final bool sleepAfterTrack;
   final int? activeBitrateKbps;
   final String? activeCodecLabel;
+  final String? activeClientName;
   final bool playingOffline;
   final String? errorMessage;
 
@@ -578,6 +594,7 @@ class PlaybackStateModel {
     this.sleepAfterTrack = false,
     this.activeBitrateKbps,
     this.activeCodecLabel,
+    this.activeClientName,
     this.playingOffline = false,
     this.errorMessage,
   });
@@ -608,6 +625,7 @@ class PlaybackStateModel {
     bool? sleepAfterTrack,
     int? activeBitrateKbps,
     String? activeCodecLabel,
+    String? activeClientName,
     bool? playingOffline,
     String? errorMessage,
     bool clearError = false,
@@ -632,6 +650,7 @@ class PlaybackStateModel {
         sleepAfterTrack: sleepAfterTrack ?? this.sleepAfterTrack,
         activeBitrateKbps: activeBitrateKbps ?? this.activeBitrateKbps,
         activeCodecLabel: activeCodecLabel ?? this.activeCodecLabel,
+        activeClientName: activeClientName ?? this.activeClientName,
         playingOffline: playingOffline ?? this.playingOffline,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       );
@@ -644,9 +663,14 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
   final Set<String> _shufflePlayedIds = {};
   final math.Random _rng = math.Random();
   bool _crossfadingOut = false;
+  int _playRequestSeq = 0;
+  String? _autoRetriedVideoId;
+  bool _recoveringMidStream = false;
 
   PlaybackController(this._ref, this._handler)
       : super(const PlaybackStateModel()) {
+    _handler.onSkipToNext = skipNext;
+    _handler.onSkipToPrevious = skipPrevious;
     _handler.player.playingStream.listen((playing) {
       state = state.copyWith(isPlaying: playing);
     });
@@ -665,6 +689,82 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         _onTrackCompleted();
       }
     });
+    _handler.player.playbackEventStream.listen(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        unawaited(_handleMidStreamError(error));
+      },
+    );
+  }
+
+  Future<void> _handleMidStreamError(Object error) async {
+    final track = state.currentTrack;
+    if (track == null || _recoveringMidStream) return;
+    if (_autoRetriedVideoId == track.videoId) {
+      state = state.copyWith(
+        isLoading: false,
+        isPlaying: false,
+        errorMessage: 'Playback interrupted. Tap play to retry.',
+      );
+      return;
+    }
+
+    _recoveringMidStream = true;
+    _autoRetriedVideoId = track.videoId;
+    final resumePos = state.position;
+    final seq = _playRequestSeq;
+
+    try {
+      DirectStreamResolver.invalidateVideo(track.videoId);
+      final settings = _ref.read(settingsProvider);
+      final direct = await DirectStreamResolver.resolveAudioStream(
+        track.videoId,
+        quality: settings.audioQuality,
+      );
+      if (seq != _playRequestSeq || state.currentTrack?.videoId != track.videoId) {
+        return;
+      }
+      if (direct == null) {
+        state = state.copyWith(
+          isLoading: false,
+          isPlaying: false,
+          errorMessage: 'Stream lost. Tap play to retry.',
+        );
+        return;
+      }
+      final proxyUrl = await LocalAudioProxy.registerStream(
+        key: '${track.videoId}_${settings.audioQuality}_r',
+        videoId: track.videoId,
+        upstreamUrl: direct.url,
+        headers: direct.headers,
+        mimeType: direct.codecLabel == 'AAC' ? 'audio/mp4' : 'audio/webm',
+        contentLength: direct.contentLength,
+      );
+      await _handler.playUrl(
+        track: track,
+        url: proxyUrl,
+        isLocalFile: false,
+      );
+      if (resumePos > const Duration(seconds: 1)) {
+        await _handler.seek(resumePos);
+      }
+      state = state.copyWith(
+        activeBitrateKbps: direct.bitrateKbps,
+        activeCodecLabel: direct.codecLabel,
+        activeClientName: direct.clientName,
+        clearError: true,
+      );
+    } catch (_) {
+      if (seq == _playRequestSeq) {
+        state = state.copyWith(
+          isLoading: false,
+          isPlaying: false,
+          errorMessage: 'Stream lost. Tap play to retry.',
+        );
+      }
+    } finally {
+      _recoveringMidStream = false;
+    }
   }
 
   @override
@@ -679,6 +779,8 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     String? sourceLabel,
     bool fetchRelated = true,
   }) async {
+    final seq = ++_playRequestSeq;
+    _autoRetriedVideoId = null;
     final newQueue =
         queue != null && queue.isNotEmpty ? List<Track>.from(queue) : [track];
     final idx = newQueue.indexWhere((t) => t.videoId == track.videoId);
@@ -703,33 +805,39 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     final settings = _ref.read(settingsProvider);
     final quality = settings.audioQuality;
 
-    // 1. Check real offline downloaded audio file first!
+    // 1. Check real offline downloaded audio file or LRU disk cache first!
     final offlinePath =
-        await DirectStreamResolver.localFilePathIfExists(track.videoId);
+        await DirectStreamResolver.localFilePathIfExists(track.videoId) ??
+        await AudioDiskCache.getCompletePath(track.videoId);
+    if (seq != _playRequestSeq) return; // superseded by newer tap
+
     String playableUrl;
     bool isLocal = false;
     int? bitrateKbps;
     String? codecLabel;
+    String? clientName;
     Map<String, String>? streamHeaders;
 
     if (offlinePath != null) {
       playableUrl = offlinePath;
       isLocal = true;
-      codecLabel = 'Offline';
+      codecLabel = offlinePath.contains('musica_downloads') ? 'Offline' : 'Cached';
+      clientName = codecLabel.toUpperCase();
     } else {
-      // 2. Refresh remote /api/config in background (non-blocking)
       unawaited(DirectStreamResolver.refreshRemoteConfig(settings.backendUrl));
-      // 3. Resolve directly on phone IP first (fast, avoids cloud bot-blocks!)
       final direct = await DirectStreamResolver.resolveAudioStream(
         track.videoId,
         quality: quality,
       );
+      if (seq != _playRequestSeq) return;
+
       if (direct != null) {
         bitrateKbps = direct.bitrateKbps;
         codecLabel = direct.codecLabel;
-        // Pipe through in-app loopback proxy so ExoPlayer/AVPlayer never hit 403
+        clientName = direct.clientName;
         playableUrl = await LocalAudioProxy.registerStream(
           key: '${track.videoId}_$quality',
+          videoId: track.videoId,
           upstreamUrl: direct.url,
           headers: direct.headers,
           mimeType: direct.codecLabel == 'AAC' ? 'audio/mp4' : 'audio/webm',
@@ -737,15 +845,18 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         );
         streamHeaders = null;
       } else {
-        // 3. Fallback to backend proxy
         playableUrl = api.audioProxyUrl(track.videoId, quality: quality);
         codecLabel = 'Proxy';
+        clientName = 'RENDER';
       }
     }
+
+    if (seq != _playRequestSeq) return;
 
     state = state.copyWith(
       activeBitrateKbps: bitrateKbps ?? settings.displayBitrateKbps,
       activeCodecLabel: codecLabel,
+      activeClientName: clientName,
       playingOffline: isLocal,
     );
 
@@ -762,6 +873,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
             headers: streamHeaders,
           )
           .timeout(const Duration(seconds: 14));
+      if (seq != _playRequestSeq) return;
       unawaited(applyEqualizerNow());
       await _handler.setSpeed(state.speed);
       await _handler.setPitch(state.pitch);
@@ -772,11 +884,13 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       }
       _crossfadingOut = false;
       _shufflePlayedIds.add(track.videoId);
+      unawaited(_prefetchNextInQueue());
     } catch (_) {
+      if (seq != _playRequestSeq) return;
       state = state.copyWith(
         isLoading: false,
         isPlaying: false,
-        errorMessage: 'Stream timed out. Tap to retry or check network.',
+        errorMessage: 'Stream failed. Tap play to retry.',
       );
     }
 
@@ -848,6 +962,27 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
       await _handler.pause();
       state = state.copyWith(clearSleepTimer: true, sleepAfterTrack: false);
     });
+  }
+
+  Future<void> _prefetchNextInQueue() async {
+    final nextIdx = state.currentIndex + 1;
+    if (nextIdx >= state.queue.length) return;
+    final nextTrack = state.queue[nextIdx];
+    final cached = await AudioDiskCache.getCompletePath(nextTrack.videoId);
+    if (cached != null) return;
+    final quality = _ref.read(settingsProvider).audioQuality;
+    final direct = await DirectStreamResolver.resolveAudioStream(
+      nextTrack.videoId,
+      quality: quality,
+    );
+    if (direct == null) return;
+    await LocalAudioProxy.prefetchOpening(
+      key: '${nextTrack.videoId}_$quality',
+      videoId: nextTrack.videoId,
+      upstreamUrl: direct.url,
+      headers: direct.headers,
+      contentLength: direct.contentLength,
+    );
   }
 
   Future<void> _fadeVolumeTo(double target, Duration duration) async {

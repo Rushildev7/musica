@@ -34,3 +34,6 @@ app/ios/Flutter/ephemeral/
 *.iml
 .DS_Store
 Thumbs.db
+
+# Local reference repos
+BitChord-main/

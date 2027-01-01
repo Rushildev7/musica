@@ -79,7 +79,7 @@ async def get_client_config() -> dict[str, object]:
                 "version": os.getenv("MUSICA_SECONDARY_CLIENT_VERSION", "20.10.38"),
                 "user_agent": os.getenv(
                     "MUSICA_SECONDARY_UA",
-                    "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
+                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US; Pixel 8) gzip",
                 ),
             },
         ],
