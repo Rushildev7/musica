@@ -380,28 +380,59 @@ class YTMusicService:
                 if not t.thumbnail_url:
                     t.thumbnail_url = thumb
                 top_tracks.append(t)
-        albums: list[AlbumSummary] = []
-        albums_section = raw.get("albums") or {}
-        for a in (albums_section.get("results") or []):
-            aid = a.get("browseId")
-            if not aid:
+
+        def _parse_releases(section_key: str) -> list[AlbumSummary]:
+            out: list[AlbumSummary] = []
+            sec = raw.get(section_key) or {}
+            for a in (sec.get("results") or []):
+                aid = a.get("browseId")
+                if not aid:
+                    continue
+                out.append(
+                    AlbumSummary(
+                        id=aid,
+                        title=a.get("title") or "Release",
+                        year=str(a.get("year")) if a.get("year") else None,
+                        thumbnail_url=_pick_best_thumbnail(a.get("thumbnails")),
+                    )
+                )
+            return out
+
+        videos: list[Track] = []
+        videos_section = raw.get("videos") or {}
+        for item in (videos_section.get("results") or []):
+            t = _normalize_track(item, fallback_type="video")
+            if t is not None:
+                videos.append(t)
+
+        related_artists: list[ArtistSearchItem] = []
+        related_section = raw.get("related") or {}
+        for r in (related_section.get("results") or []):
+            rid = r.get("browseId")
+            if not rid:
                 continue
-            albums.append(
-                AlbumSummary(
-                    id=aid,
-                    title=a.get("title") or "Album",
-                    year=str(a.get("year")) if a.get("year") else None,
-                    thumbnail_url=_pick_best_thumbnail(a.get("thumbnails")),
+            related_artists.append(
+                ArtistSearchItem(
+                    id=rid,
+                    name=r.get("title") or r.get("artist") or "Artist",
+                    subscribers=r.get("subscribers"),
+                    thumbnail_url=_pick_best_thumbnail(r.get("thumbnails")),
                 )
             )
+
         return ArtistDetail(
             id=browse_id,
             name=raw.get("name") or "Artist",
             thumbnail_url=thumb,
             subscribers=raw.get("subscribers"),
+            views=raw.get("views"),
+            monthly_listeners=raw.get("monthlyListeners"),
             description=raw.get("description"),
             top_tracks=top_tracks,
-            albums=albums,
+            singles=_parse_releases("singles"),
+            albums=_parse_releases("albums"),
+            videos=videos,
+            related_artists=related_artists,
         )
 
     def get_playlist(self, playlist_id: str, limit: int = 100) -> PlaylistDetail:

@@ -709,6 +709,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
     bool isLocal = false;
     int? bitrateKbps;
     String? codecLabel;
+    Map<String, String>? streamHeaders;
 
     if (offlinePath != null) {
       playableUrl = offlinePath;
@@ -724,6 +725,7 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         playableUrl = direct.url;
         bitrateKbps = direct.bitrateKbps;
         codecLabel = direct.codecLabel;
+        streamHeaders = direct.headers;
       } else {
         // 3. Fallback to backend proxy
         playableUrl = api.audioProxyUrl(track.videoId, quality: quality);
@@ -744,8 +746,13 @@ class PlaybackController extends StateNotifier<PlaybackStateModel> {
         await _handler.setVolume(0.05);
       }
       await _handler
-          .playUrl(track: track, url: playableUrl, isLocalFile: isLocal)
-          .timeout(const Duration(seconds: 18));
+          .playUrl(
+            track: track,
+            url: playableUrl,
+            isLocalFile: isLocal,
+            headers: streamHeaders,
+          )
+          .timeout(const Duration(seconds: 14));
       await _handler.setSpeed(state.speed);
       await _handler.setPitch(state.pitch);
       if (settings.crossfadeSeconds > 0) {

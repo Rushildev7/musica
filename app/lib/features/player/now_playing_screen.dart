@@ -8,6 +8,7 @@ import '../../core/theme/artwork_palette.dart';
 import '../../core/theme/expressive_theme.dart';
 import '../../data/models/track.dart';
 import '../../state/providers.dart';
+import '../artist/artist_detail_screen.dart';
 import 'audio_quality_sheet.dart';
 import 'lyrics_sheet.dart';
 import 'queue_sheet.dart';
@@ -193,14 +194,46 @@ class NowPlayingScreen extends ConsumerWidget {
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Text(
-                                track.artistDisplay,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
-                                  color: Colors.white.withValues(alpha: 0.72),
+                              GestureDetector(
+                                onTap: () async {
+                                  final nav = Navigator.of(context);
+                                  final api = ref.read(apiClientProvider);
+                                  final artistName = track.primaryArtistName;
+                                  String? artistId = track.artists.isNotEmpty
+                                      ? track.artists.first.id
+                                      : null;
+                                  String? thumb = track.thumbnailUrl;
+                                  if (artistId == null || artistId.isEmpty) {
+                                    final found = await api.searchArtists(
+                                      artistName,
+                                      limit: 1,
+                                    );
+                                    if (found.isNotEmpty) {
+                                      artistId = found.first.id;
+                                      thumb = found.first.thumbnailUrl ?? thumb;
+                                    }
+                                  }
+                                  if (artistId != null && artistId.isNotEmpty) {
+                                    nav.push(
+                                      MaterialPageRoute(
+                                        builder: (_) => ArtistDetailScreen(
+                                          artistId: artistId!,
+                                          artistName: artistName,
+                                          initialThumbnailUrl: thumb,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                                child: Text(
+                                  track.artistDisplay,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                    color: Colors.white.withValues(alpha: 0.78),
+                                  ),
                                 ),
                               ),
                             ],

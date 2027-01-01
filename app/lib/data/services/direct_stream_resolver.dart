@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -8,21 +9,31 @@ class ResolvedStream {
   final String url;
   final int bitrateKbps;
   final String codecLabel;
+  final Map<String, String> headers;
 
   const ResolvedStream({
     required this.url,
     required this.bitrateKbps,
     required this.codecLabel,
+    this.headers = const {},
   });
 }
 
-/// Resolves playable YouTube Music audio streams directly from the user's phone IP
-/// and handles real offline audio downloads into app documents storage.
+/// Multi-layer client-side audio resolver running directly from the phone's IP:
+/// 1. `youtube_explode_dart` 3.x (Android/iOS native YT extraction, fast & residential IP)
+/// 2. Public Piped API fallback (if YouTube rotates cipher)
+/// Also manages real offline `.m4a` audio downloads in app storage.
 class DirectStreamResolver {
   DirectStreamResolver._();
 
   static final YoutubeExplode _yt = YoutubeExplode();
   static final Map<String, ({ResolvedStream stream, DateTime expiresAt})> _cache = {};
+
+  static const _pipedInstances = [
+    'https://api.piped.private.coffee',
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.tokhmi.xyz',
+  ];
 
   static Future<ResolvedStream?> resolveAudioStream(
     String videoId, {
@@ -34,14 +45,49 @@ class DirectStreamResolver {
       return cached.stream;
     }
 
+    // Layer 1: youtube_explode_dart 3.x (direct from device residential/mobile IP)
+    final exploded = await _tryYoutubeExplode(videoId, quality);
+    if (exploded != null) {
+      _cache[cacheKey] = (
+        stream: exploded,
+        expiresAt: DateTime.now().add(const Duration(minutes: 25)),
+      );
+      return exploded;
+    }
+
+    // Layer 2: Public Piped instances fallback
+    final piped = await _tryPipedFallback(videoId, quality);
+    if (piped != null) {
+      _cache[cacheKey] = (
+        stream: piped,
+        expiresAt: DateTime.now().add(const Duration(minutes: 25)),
+      );
+      return piped;
+    }
+
+    return null;
+  }
+
+  static Future<ResolvedStream?> _tryYoutubeExplode(
+    String videoId,
+    String quality,
+  ) async {
     try {
       final manifest = await _yt.videos.streamsClient
-          .getManifest(videoId)
-          .timeout(const Duration(seconds: 12));
+          .getManifest(
+            videoId,
+            ytClients: [
+              YoutubeApiClient.ios,
+              YoutubeApiClient.androidVr,
+              YoutubeApiClient.android,
+            ],
+          )
+          .timeout(const Duration(seconds: 10));
+
       final audioStreams = manifest.audioOnly.toList();
       if (audioStreams.isEmpty) return null;
 
-      // Prefer m4a/mp4 for universal Android ExoPlayer + iOS AVPlayer compatibility
+      // Prefer m4a/mp4 for universal ExoPlayer + AVPlayer compatibility
       final mp4Streams = audioStreams
           .where((s) => s.container == StreamContainer.mp4)
           .toList()
@@ -62,27 +108,66 @@ class DirectStreamResolver {
       }
 
       final kbps = (chosen.bitrate.bitsPerSecond / 1000).round();
-      final resolved = ResolvedStream(
+      return ResolvedStream(
         url: chosen.url.toString(),
         bitrateKbps: kbps > 0 ? kbps : 128,
         codecLabel: chosen.container == StreamContainer.mp4 ? 'AAC' : 'Opus',
+        headers: const {
+          'User-Agent':
+              'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
+        },
       );
-      _cache[cacheKey] = (
-        stream: resolved,
-        expiresAt: DateTime.now().add(const Duration(minutes: 25)),
-      );
-      return resolved;
     } catch (_) {
       return null;
     }
   }
 
-  static Future<String?> resolveAudioUrl(
-    String videoId, {
-    String quality = 'adaptive',
-  }) async {
-    final s = await resolveAudioStream(videoId, quality: quality);
-    return s?.url;
+  static Future<ResolvedStream?> _tryPipedFallback(
+    String videoId,
+    String quality,
+  ) async {
+    for (final host in _pipedInstances) {
+      try {
+        final resp = await http
+            .get(Uri.parse('$host/streams/$videoId'))
+            .timeout(const Duration(seconds: 6));
+        if (resp.statusCode != 200) continue;
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final rawStreams = (data['audioStreams'] as List<dynamic>?) ?? const [];
+        final parsed = rawStreams.whereType<Map<String, dynamic>>().toList();
+        if (parsed.isEmpty) continue;
+
+        final m4a = parsed
+            .where((s) => (s['mimeType']?.toString() ?? '').contains('mp4'))
+            .toList()
+          ..sort((a, b) => ((a['bitrate'] as num?) ?? 0)
+              .compareTo((b['bitrate'] as num?) ?? 0));
+        final candidates = m4a.isNotEmpty
+            ? m4a
+            : (parsed
+              ..sort((a, b) => ((a['bitrate'] as num?) ?? 0)
+                  .compareTo((b['bitrate'] as num?) ?? 0)));
+
+        final chosen = switch (quality) {
+          'low' => candidates.first,
+          'medium' => candidates[candidates.length ~/ 2],
+          _ => candidates.last,
+        };
+        final url = chosen['url']?.toString();
+        if (url == null || url.isEmpty) continue;
+        final bps = ((chosen['bitrate'] as num?) ?? 128000).toDouble();
+        return ResolvedStream(
+          url: url,
+          bitrateKbps: (bps / 1000).round().clamp(32, 512),
+          codecLabel: (chosen['mimeType']?.toString() ?? '').contains('mp4')
+              ? 'AAC'
+              : 'Opus',
+        );
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
   }
 
   static Future<Directory> _downloadsDir() async {
@@ -103,7 +188,6 @@ class DirectStreamResolver {
     return null;
   }
 
-  /// Downloads actual audio bytes to local device storage for offline playback.
   static Future<String?> downloadTrackAudio(
     String videoId, {
     String quality = 'high',
@@ -115,7 +199,7 @@ class DirectStreamResolver {
       if (targetUrl == null) return null;
 
       final resp = await http
-          .get(Uri.parse(targetUrl))
+          .get(Uri.parse(targetUrl), headers: stream?.headers)
           .timeout(const Duration(seconds: 90));
       if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) return null;
 

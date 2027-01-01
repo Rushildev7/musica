@@ -87,6 +87,7 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
     required Track track,
     required String url,
     bool isLocalFile = false,
+    Map<String, String>? headers,
   }) async {
     mediaItem.add(
       MediaItem(
@@ -103,7 +104,9 @@ class MusicaAudioHandler extends BaseAudioHandler with SeekHandler {
     if (isLocalFile) {
       await player.setFilePath(url);
     } else {
-      await player.setUrl(url);
+      await player.setAudioSource(
+        AudioSource.uri(Uri.parse(url), headers: headers),
+      );
     }
     await player.play();
   }

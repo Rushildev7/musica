@@ -397,18 +397,28 @@ class ArtistDetailData {
   final String name;
   final String? thumbnailUrl;
   final String? subscribers;
+  final String? views;
+  final String? monthlyListeners;
   final String? description;
   final List<Track> topTracks;
+  final List<AlbumSummary> singles;
   final List<AlbumSummary> albums;
+  final List<Track> videos;
+  final List<ArtistSearchItem> relatedArtists;
 
   const ArtistDetailData({
     required this.id,
     required this.name,
     this.thumbnailUrl,
     this.subscribers,
+    this.views,
+    this.monthlyListeners,
     this.description,
     this.topTracks = const [],
+    this.singles = const [],
     this.albums = const [],
+    this.videos = const [],
+    this.relatedArtists = const [],
   });
 
   factory ArtistDetailData.fromJson(Map<String, dynamic> json) =>
@@ -417,14 +427,28 @@ class ArtistDetailData {
         name: (json['name'] as String?) ?? 'Artist',
         thumbnailUrl: json['thumbnail_url'] as String?,
         subscribers: json['subscribers'] as String?,
+        views: json['views'] as String?,
+        monthlyListeners: json['monthly_listeners'] as String?,
         description: json['description'] as String?,
         topTracks: ((json['top_tracks'] as List<dynamic>?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(Track.fromJson)
             .toList(),
+        singles: ((json['singles'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(AlbumSummary.fromJson)
+            .toList(),
         albums: ((json['albums'] as List<dynamic>?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(AlbumSummary.fromJson)
+            .toList(),
+        videos: ((json['videos'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(Track.fromJson)
+            .toList(),
+        relatedArtists: ((json['related_artists'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ArtistSearchItem.fromJson)
             .toList(),
       );
 }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/expressive_theme.dart';
 import '../../core/widgets/glass_surface.dart';
 import '../../state/providers.dart';
+import '../artist/artist_detail_screen.dart';
 
 /// Replay tab matching Screenshot 3:
 /// Segmented period selector, horizontal stat cards, "Watch your Replay story" CTA,
@@ -316,6 +317,23 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> {
                       color: Colors.white.withValues(alpha: 0.65),
                     ),
                   ),
+                  onTap: () async {
+                    final nav = Navigator.of(context);
+                    final found = await ref
+                        .read(apiClientProvider)
+                        .searchArtists(artist.name, limit: 1);
+                    if (found.isNotEmpty) {
+                      nav.push(
+                        MaterialPageRoute(
+                          builder: (_) => ArtistDetailScreen(
+                            artistId: found.first.id,
+                            artistName: found.first.name,
+                            initialThumbnailUrl: found.first.thumbnailUrl,
+                          ),
+                        ),
+                      );
+                    }
+                  },
                 );
               },
             ),

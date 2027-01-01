@@ -21,7 +21,7 @@ dependencies:
   just_audio: ^0.9.42
   audio_service: ^0.18.15
   audio_session: ^0.1.21
-  youtube_explode_dart: ^2.3.10
+  youtube_explode_dart: ^3.1.0
 
   # Material 3 Expressive & dynamic color
   dynamic_color: ^1.7.0

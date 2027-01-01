@@ -103,9 +103,14 @@ class ArtistDetail(BaseModel):
     name: str
     thumbnail_url: Optional[str] = None
     subscribers: Optional[str] = None
+    views: Optional[str] = None
+    monthly_listeners: Optional[str] = None
     description: Optional[str] = None
     top_tracks: list[Track] = Field(default_factory=list)
+    singles: list["AlbumSummary"] = Field(default_factory=list)
     albums: list["AlbumSummary"] = Field(default_factory=list)
+    videos: list[Track] = Field(default_factory=list)
+    related_artists: list[ArtistSearchItem] = Field(default_factory=list)
 
 
 class AlbumSummary(BaseModel):
